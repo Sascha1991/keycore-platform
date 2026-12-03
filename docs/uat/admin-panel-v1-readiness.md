@@ -80,6 +80,13 @@ ticket was also denied on direct access from the customer account.
 The full hosted UAT-014 cross-customer scenario remains a separate acceptance
 gate. The authoritative KS-11-07 results and approvals are unchanged.
 
+Category 08/13, `Betrugsprüfung`: the local synthetic decision workflow was
+human-verified on 2026-12-03. The tester approved one isolated case and rejected
+another, and read-only reconciliation found one matching successful audit
+record per decision. Neither order moved into payment capture, procurement,
+or fulfillment. This evidence does not exercise the hosted customer-facing
+risk journey. UAT-010 and UAT-011 remain blocked at their documented boundaries.
+
 | Scenario | Post-deployment readiness   | Admin Panel V1 contribution                                                                                 | Remaining gate                                                                                          |
 | -------- | --------------------------- | ----------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
 | UAT-008  | `BLOCKED`                   | Order and supplier state are visible                                                                        | No approved synthetic ambiguous trigger, reconciliation action or customer-safe reconciliation state    |

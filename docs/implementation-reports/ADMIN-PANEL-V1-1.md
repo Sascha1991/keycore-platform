@@ -355,7 +355,7 @@ open cases, work in progress, and high-priority cases.
 - The activity timeline displayed recorded transitions, actor names and
   employee IDs, including employee ID `1001` for the local Staging Project Owner.
 
-## Category 08 layout review
+## Category 08 Fraud Review
 
 The Fraud Review workspace uses the shared action bar and centered KPI icons.
 The four KPI counts come from the full PostgreSQL review queue, independently
@@ -403,6 +403,16 @@ Origin, both review capabilities and explicit human confirmation. The case and
 audit record commit together. The action does not change the order, start a
 checkout, contact a provider or grant product-key access. No Human-UAT result
 or production approval follows from the automated tests.
+
+On 2026-12-03, the human tester used the isolated local staging Admin as the
+synthetic Operations reviewer. The list showed readable order references.
+The tester approved `KR0000001` and rejected `KR0000002`. A read-only
+PostgreSQL check confirmed the matching terminal review states and exactly
+one successful audit event per case, with matching operator, timestamp, and
+resolution. Both orders remained awaiting payment with procurement and
+fulfillment not started, zero fulfillment operations, and zero claim
+challenges. The existing UAT environment was not used. This confirms the
+local synthetic workflow only, not hosted UAT-010/UAT-011 or production approval.
 
 ## Category 09 Finance
 
