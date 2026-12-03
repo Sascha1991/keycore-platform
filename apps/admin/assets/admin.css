@@ -1756,6 +1756,13 @@ td:first-child {
 .fraud-empty-state > .icon { color: #6eb2ff; }
 .fraud-empty-state p { margin: .35rem 0 0; }
 .fraud-detail-state { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.fraud-decision-form { display: grid; max-width: 32rem; gap: .75rem; }
+.fraud-decision-form label { display: grid; gap: .35rem; }
+.fraud-decision-form select { min-width: 0; min-height: 42px; padding: .55rem; border: 1px solid var(--border-strong); border-radius: 5px; background: var(--muted-surface); color: var(--text); font: inherit; }
+.fraud-decision-form p { margin: 0; }
+.fraud-decision-form .fraud-decision-confirm { display: flex; align-items: flex-start; gap: .6rem; }
+.fraud-decision-confirm input { flex: 0 0 auto; margin: .2rem 0 0; }
+.fraud-decision-form button { justify-self: start; }
 .fraud-trend-table { min-width: 0; table-layout: fixed; font-variant-numeric: tabular-nums; }
 .fraud-trend-table th, .fraud-trend-table td { overflow-wrap: anywhere; }
 .fraud-trend-table thead th:not(:first-child), .fraud-trend-table td { text-align: right; }

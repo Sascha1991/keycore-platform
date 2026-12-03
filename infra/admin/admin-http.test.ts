@@ -25,6 +25,7 @@ import {
   type AuditEventPort,
 } from "../../packages/platform/src/contracts.js";
 import { AdminHttpController, type AdminHttpRequest } from "./admin-http.js";
+import type { StagingFraudDecisionPort } from "./staging-fraud-decisions.js";
 import type { StagingDelayedFulfillmentPort } from "../storefront/staging-delayed-fulfillment.js";
 
 const hmacMaterial = [
@@ -751,6 +752,143 @@ describe("AdminHttpController", () => {
       expect(noReasons.body).toContain("Keine anzeigbaren Prüfgründe");
       expect(noReasons.body).not.toContain("INTERNAL_TEST_SIGNAL");
     }
+  });
+
+  it("requires a capable session, exact origin, path-bound CSRF and explicit fraud confirmation", async () => {
+    const detailPath = `/admin/fraud/${fraudReviewId}`;
+    const path = `${detailPath}/decision`;
+    const decide = vi
+      .fn<StagingFraudDecisionPort["decide"]>()
+      .mockResolvedValue("DECIDED");
+    const port: StagingFraudDecisionPort = {
+      canDecide: vi.fn().mockResolvedValue(true),
+      decide,
+    };
+    const controller = fixture({ fraudDecisions: port });
+    const detail = await controller.handle(authenticated("GET", detailPath));
+    const csrf = required(
+      new RegExp(
+        `action="${path}"[^>]*><input type="hidden" name="csrf" value="([a-f0-9]{64})"`,
+        "u",
+      ).exec(detail.body)?.[1],
+    );
+    expect(detail.body).toContain(
+      "Ich bestätige die gewählte Risikoentscheidung.",
+    );
+    const form = {
+      csrf,
+      resolution: "APPROVE",
+      confirm: "CONFIRM_FRAUD_DECISION",
+    };
+    const auditor = fixture({ role: "SECURITY_AUDITOR", fraudDecisions: port });
+    const view = await auditor.handle(authenticated("GET", detailPath));
+    expect(view.body).not.toContain("Entscheidung speichern");
+    const closed = await fixture({
+      fraudDecisions: port,
+      fraudResolvedAt: new Date("2026-09-02T09:32:00Z"),
+    }).handle(authenticated("GET", detailPath));
+    expect(closed.body).not.toContain("Entscheidung speichern");
+    const unconfigured = fixture();
+    const disabled = await unconfigured.handle(
+      authenticated("GET", detailPath),
+    );
+    expect(disabled.body).not.toContain("Entscheidung speichern");
+
+    const duplicate = authenticated("POST", path, { origin }, form);
+    duplicate.form.append("resolution", "REJECT");
+    for (const [server, post] of [
+      [auditor, authenticated("POST", path, { origin }, form)],
+      [unconfigured, authenticated("POST", path, { origin }, form)],
+      [
+        controller,
+        authenticated(
+          "POST",
+          path,
+          { origin: "https://other.example.test" },
+          form,
+        ),
+      ],
+      [
+        controller,
+        authenticated(
+          "POST",
+          path,
+          { origin },
+          { ...form, csrf: "0".repeat(64) },
+        ),
+      ],
+      [
+        controller,
+        authenticated("POST", path, { origin }, { ...form, confirm: "" }),
+      ],
+      [
+        controller,
+        authenticated(
+          "POST",
+          path,
+          { origin },
+          { ...form, operatorId: staffAdminId },
+        ),
+      ],
+      [
+        controller,
+        authenticated(
+          "POST",
+          path,
+          { origin },
+          { ...form, resolution: "ALLOW" },
+        ),
+      ],
+      [controller, duplicate],
+      [
+        controller,
+        authenticated(
+          "POST",
+          `/admin/fraud/${earlierFraudReviewId}/decision`,
+          { origin },
+          form,
+        ),
+      ],
+    ] as const) {
+      await expect(server.handle(post)).resolves.toMatchObject({
+        statusCode: 403,
+      });
+    }
+    await expect(
+      controller.handle(request("POST", path, { origin }, form)),
+    ).resolves.toMatchObject({
+      statusCode: 303,
+      headers: { Location: "/admin/login" },
+    });
+    await expect(
+      controller.handle(authenticated("GET", path)),
+    ).resolves.toMatchObject({ statusCode: 405 });
+    expect(decide).not.toHaveBeenCalled();
+
+    await expect(
+      controller.handle(authenticated("POST", path, { origin }, form)),
+    ).resolves.toMatchObject({
+      statusCode: 303,
+      headers: { Location: detailPath },
+    });
+    expect(decide).toHaveBeenCalledWith(
+      expect.objectContaining({
+        principal: expect.objectContaining({ adminId }),
+        reviewId: fraudReviewId,
+        resolution: "APPROVE",
+      }),
+    );
+    decide.mockResolvedValue("CONFLICT");
+    const conflict = await controller.handle(
+      authenticated(
+        "POST",
+        path,
+        { origin },
+        { ...form, resolution: "REJECT" },
+      ),
+    );
+    expect(conflict.statusCode).toBe(409);
+    expect(conflict.body).toContain("der Risikostand hat sich geändert");
   });
 
   it("shows links to other resolved fraud cases only for permitted viewers", async () => {
@@ -1939,6 +2077,7 @@ const fixture = (
     readonly emptyFraud?: boolean;
     readonly noFraudHistory?: boolean;
     readonly fraudOrderMissing?: boolean;
+    readonly fraudDecisions?: StagingFraudDecisionPort;
     readonly fraudHistory?: boolean;
     readonly fraudReasons?: readonly string[];
     readonly fraudResolvedAt?: Date;
@@ -2405,6 +2544,7 @@ const fixture = (
       "STAGING",
       () => new Date("2026-09-02T10:00:00.000Z"),
     ),
+    options.fraudDecisions,
   );
 };
 

@@ -393,8 +393,13 @@ the risk-block notice. Resolved cases show the fixed duration between opening
 and resolution. The detail also lists up to ten other resolved reviews for
 the same order, most recent resolution first, without operator identities or
 internal signals. The detail read records the review ID as its audit target.
-The admin runtime does not wire a trusted fraud-resolution
-authority, so this workspace remains read-only.
+The default workspace remains read-only. An explicitly enabled, preflight-ready
+synthetic staging Admin can resolve a current V1 review for a synthetic
+storefront order. The decision requires a case-specific CSRF token, exact
+Origin, both review capabilities and explicit human confirmation. The case and
+audit record commit together. The action does not change the order, start a
+checkout, contact a provider or grant product-key access. No Human-UAT result
+or production approval follows from the automated tests.
 
 ## Deployment classification
 

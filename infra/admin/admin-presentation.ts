@@ -185,6 +185,7 @@ export const adminAuditEventTypeLabels = {
   AUDIT_QUERY_DENIED: "Audit-Abfrage abgelehnt",
   AUDIT_QUERY_EXECUTED: "Audit-Abfrage ausgeführt",
   AUTH_SECURITY_EVENT: "Anmelde- und Sicherheitsereignis",
+  FRAUD_MANUAL_REVIEW_RESOLVED: "Betrugsprüfung entschieden",
   HEALTH: "Systemzustand",
   KEY_ACCESS_DENIED: "Produktschlüsselzugriff abgelehnt",
   KEY_RETIRED: "Produktschlüssel stillgelegt",
@@ -200,6 +201,8 @@ export const adminAuditEventTypeLabels = {
 } as const satisfies Readonly<Record<FixedAuditEventType, string>>;
 
 export const knownAdminAuditCodes = [
+  "FRAUD_REVIEW_APPROVED",
+  "FRAUD_REVIEW_REJECTED",
   "ADMIN_ACCESS_DENIED",
   "ADMIN_AUDIT_VIEWED",
   "ADMIN_AUTHENTICATED",
@@ -251,6 +254,8 @@ export const knownAdminAuditCodes = [
 type KnownAdminAuditCode = (typeof knownAdminAuditCodes)[number];
 
 export const adminAuditCodeLabels = {
+  FRAUD_REVIEW_APPROVED: "Betrugsprüfung freigegeben",
+  FRAUD_REVIEW_REJECTED: "Betrugsprüfung abgelehnt",
   ADMIN_ACCESS_DENIED: "Admin-Zugriff abgelehnt",
   ADMIN_AUDIT_VIEWED: "Audit-Protokoll aufgerufen",
   ADMIN_AUTHENTICATED: "Admin-Anmeldung erfolgreich",

@@ -51,6 +51,21 @@ authority.
 Tests may use a synthetic trusted authority, but production composition must
 connect a real operator/admin authority before review resolution can be used.
 
+The staging Admin can opt into a separate synthetic decision path with
+`KEYRANO_STAGING_FRAUD_DECISIONS_ENABLED=true` and a passing staging preflight.
+The default is off. It requires a valid admin session with both
+`FRAUD_REVIEW_VIEW` and `FRAUD_REVIEW_MANAGE`, the exact Admin Origin, a
+case-specific CSRF token and explicit confirmation. It accepts only persisted
+synthetic storefront orders that have not started procurement or fulfillment,
+and only the current `KS09_POLICY_V1` review. Other policy versions are not
+silently treated as V1. This path does not create cases or alter the checkout.
+
+The staging adapter uses the existing domain resolution and records the
+authenticated operator and resolution in the same PostgreSQL transaction.
+An audit failure rolls back the change. A repeated identical decision does not
+write again; a conflicting or stale decision does not change the stored result.
+Neither the browser nor the audit entry receives the stored fact fingerprint.
+
 ## Resolution Semantics
 
 Trusted resolution supports:

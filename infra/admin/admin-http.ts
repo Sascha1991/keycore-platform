@@ -67,6 +67,10 @@ import {
 } from "../../packages/platform/src/contracts.js";
 import type { StagingDelayedFulfillmentPort } from "../storefront/staging-delayed-fulfillment.js";
 import {
+  mayDecideStagingFraud,
+  type StagingFraudDecisionPort,
+} from "./staging-fraud-decisions.js";
+import {
   adminAuditCodeLabel,
   adminAuditEventTypeLabel,
   adminAuditOutcomeLabel,
@@ -117,6 +121,7 @@ export class AdminHttpController {
     private readonly operations?: AdminOperationsService,
     private readonly supplierManagement?: AdminSupplierService,
     private readonly promotionManagement?: AdminPromotionService,
+    private readonly fraudDecisions?: StagingFraudDecisionPort,
   ) {}
 
   public async handle(request: AdminHttpRequest): Promise<AdminHttpResponse> {
@@ -208,6 +213,24 @@ export class AdminHttpController {
       );
       if (request.method === "GET" && fraudDetailMatch?.[1])
         return await this.fraudDetail(principal, fraudDetailMatch[1]);
+      const fraudDecisionMatch =
+        /^\/admin\/fraud\/([0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})\/decision$/u.exec(
+          request.path,
+        );
+      if (fraudDecisionMatch?.[1]) {
+        if (request.method !== "POST")
+          return this.render(
+            405,
+            errorContent("Anfrage nicht verfügbar."),
+            principal,
+            { Allow: "POST" },
+          );
+        return await this.fraudDecision(
+          principal,
+          fraudDecisionMatch[1],
+          request,
+        );
+      }
       if (request.method === "GET" && request.path === "/admin/finance")
         return await this.finance(principal);
       if (request.method === "GET" && request.path === "/admin/reports")
@@ -1673,9 +1696,69 @@ export class AdminHttpController {
           correlationId,
         )
       : null;
+    const decisionPath = `/admin/fraud/${encodeURIComponent(detail.review.reviewId)}/decision`;
+    const decisionForm =
+      this.fraudDecisions &&
+      detail.review.status === "OPEN" &&
+      mayDecideStagingFraud(principal) &&
+      (await this.fraudDecisions.canDecide(principal, detail.review.reviewId))
+        ? fraudDecisionForm(
+            decisionPath,
+            createAdminCsrf(
+              principal,
+              "POST",
+              decisionPath,
+              this.config.csrfSecret,
+            ),
+          )
+        : "";
     return this.render(
       200,
-      fraudDetailContent(detail, order, canViewOrder),
+      fraudDetailContent(detail, order, canViewOrder, decisionForm),
+      principal,
+    );
+  }
+
+  private async fraudDecision(
+    principal: AdminPrincipal,
+    reviewId: string,
+    request: AdminHttpRequest,
+  ): Promise<AdminHttpResponse> {
+    const resolution = request.form.get("resolution");
+    if (
+      !this.fraudDecisions ||
+      !mayDecideStagingFraud(principal) ||
+      request.query.size !== 0 ||
+      !this.validSensitivePost(request, principal, request.path, [
+        "csrf",
+        "resolution",
+        "confirm",
+      ]) ||
+      request.form.get("confirm") !== "CONFIRM_FRAUD_DECISION" ||
+      (resolution !== "APPROVE" && resolution !== "REJECT")
+    )
+      return this.render(
+        403,
+        errorContent("Anfrage nicht verfügbar."),
+        principal,
+      );
+
+    const detailPath = `/admin/fraud/${encodeURIComponent(reviewId)}`;
+    const result = await this.fraudDecisions.decide({
+      principal,
+      reviewId,
+      resolution,
+      correlationId: newAdminCorrelationId(),
+    });
+    if (result === "DECIDED" || result === "REPLAY")
+      return locationRedirect(detailPath);
+    const message =
+      result === "CONFLICT"
+        ? "Die Prüfung wurde bereits anders entschieden oder der Risikostand hat sich geändert."
+        : "Die Entscheidung ist für diesen Prüffall nicht verfügbar.";
+    return this.render(
+      result === "CONFLICT" ? 409 : 404,
+      `${errorContent(message)}<p><a href="${detailPath}">Zurück zum Prüffall</a></p>`,
       principal,
     );
   }
@@ -2069,7 +2152,7 @@ const page = (
   additionalHeaders: Readonly<Record<string, string>> = {},
   csrfSecret?: string,
 ): AdminHttpResponse => ({
-  body: `<!doctype html><html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>KeyRaNo Admin</title><link rel="stylesheet" href="/admin/assets/admin.css?v=1.1.16"></head><body>${principal ? shell(content, principal, requiredSecret(csrfSecret)) : `<main class="standalone">${content}</main>`}</body></html>`,
+  body: `<!doctype html><html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>KeyRaNo Admin</title><link rel="stylesheet" href="/admin/assets/admin.css?v=1.1.17"></head><body>${principal ? shell(content, principal, requiredSecret(csrfSecret)) : `<main class="standalone">${content}</main>`}</body></html>`,
   headers: securityHeaders(additionalHeaders),
   statusCode,
 });
@@ -3787,10 +3870,14 @@ const formatFraudDuration = (elapsed: number): string => {
   return `${minutes} Min.`;
 };
 
+const fraudDecisionForm = (path: string, csrf: string): string =>
+  `<section class="content-section"><div class="section-heading"><h2>Risikoentscheidung</h2><span>Synthetisches Staging</span></div><form class="fraud-decision-form" method="post" action="${escapeHtml(path)}"><input type="hidden" name="csrf" value="${escapeHtml(csrf)}"><label>Entscheidung<select name="resolution" required><option value="">Bitte auswählen</option><option value="APPROVE">Freigeben</option><option value="REJECT">Ablehnen</option></select></label><p class="muted">Die Entscheidung ändert weder Zahlung noch Auslieferung.</p><label class="fraud-decision-confirm"><input type="checkbox" name="confirm" value="CONFIRM_FRAUD_DECISION" required> Ich bestätige die gewählte Risikoentscheidung.</label><button type="submit">Entscheidung speichern</button></form></section>`;
+
 const fraudDetailContent = (
   { review, history }: AdminFraudReviewDetail,
   order: AdminOrderSummary | null,
   canViewOrder: boolean,
+  decisionForm: string,
 ): string => {
   const reasons = adminFraudReasonLabels(review.reasonCodes);
   const endMs =
@@ -3801,7 +3888,7 @@ const fraudDetailContent = (
   const orderContext = order
     ? `<dl><dt>Bestellnummer</dt><dd><a href="/admin/orders/${encodeURIComponent(order.orderId)}">${escapeHtml(order.operatorReference)}</a></dd></dl>${detailRow("Produkt", order.productTitle)}${detailRow("Menge", String(order.quantity))}${detailRow("Betrag", formatMinor(order.amountMinor, order.currency))}${detailRow("Zahlung", adminStatusLabel(order.paymentStatus))}${detailRow("Bestellstatus", adminStatusLabel(order.status))}${detailRow("Kontakt-E-Mail", order.customerEmail ?? "Nicht verfügbar")}`
     : `${detailRow("Bestell-ID", review.orderId)}${canViewOrder ? "<p>Bestelldaten sind nicht verfügbar.</p>" : ""}`;
-  return `${pageActionBar("Betrugsprüfung im Detail", "", '<a class="button-quiet" href="/admin/fraud">Zurück zu den Prüfungen</a>')}<section class="state-strip fraud-detail-state" aria-label="Prüfstatus">${stateItem("Prüfstatus", review.status)}<div><span>Geöffnet</span><strong>${escapeHtml(formatDate(review.openedAt))}</strong><small>${review.status === "OPEN" ? "Wartezeit" : "Prüfdauer"}: ${escapeHtml(duration)}</small></div><div><span>Abgeschlossen</span><strong>${review.resolvedAt ? escapeHtml(formatDate(review.resolvedAt)) : "Noch nicht abgeschlossen"}</strong></div></section>${review.status === "OPEN" ? `<p class="fraud-review-notice">${icon("shield")}<span>Die offene Prüfung blockiert Beschaffung und Produktschlüsselzugriff.</span></p>` : ""}<section class="detail-grid"><article><h2>Prüffall</h2>${detailRow("Prüfungs-ID", review.reviewId)}<h3>Prüfgründe</h3>${reasons.length ? `<ul>${reasons.map((reason) => `<li>${escapeHtml(reason)}</li>`).join("")}</ul>` : `<p>${fraudNoVisibleReasons}</p>`}</article><article><h2>Bestellung</h2>${orderContext}</article></section><section class="content-section" aria-labelledby="fraud-history-title"><div class="section-heading"><h2 id="fraud-history-title">Weitere abgeschlossene Prüfungen</h2>${history.length ? "<span>Bis zu 10 Fälle</span>" : ""}</div>${history.length ? `<ol class="timeline">${history.map((entry) => `<li><strong>${escapeHtml(operationalLabel(entry.status))}</strong><span>${escapeHtml(formatDate(entry.resolvedAt))} · <a href="/admin/fraud/${encodeURIComponent(entry.reviewId)}" aria-label="Prüffall ${escapeHtml(entry.reviewId)} öffnen">${escapeHtml(shortIdentifier(entry.reviewId))}</a></span></li>`).join("")}</ol>` : "<p>Für diese Bestellung sind keine weiteren abgeschlossenen Prüfungen verfügbar.</p>"}</section>`;
+  return `${pageActionBar("Betrugsprüfung im Detail", "", '<a class="button-quiet" href="/admin/fraud">Zurück zu den Prüfungen</a>')}<section class="state-strip fraud-detail-state" aria-label="Prüfstatus">${stateItem("Prüfstatus", review.status)}<div><span>Geöffnet</span><strong>${escapeHtml(formatDate(review.openedAt))}</strong><small>${review.status === "OPEN" ? "Wartezeit" : "Prüfdauer"}: ${escapeHtml(duration)}</small></div><div><span>Abgeschlossen</span><strong>${review.resolvedAt ? escapeHtml(formatDate(review.resolvedAt)) : "Noch nicht abgeschlossen"}</strong></div></section>${review.status === "OPEN" ? `<p class="fraud-review-notice">${icon("shield")}<span>Die offene Prüfung blockiert Beschaffung und Produktschlüsselzugriff.</span></p>` : ""}<section class="detail-grid"><article><h2>Prüffall</h2>${detailRow("Prüfungs-ID", review.reviewId)}<h3>Prüfgründe</h3>${reasons.length ? `<ul>${reasons.map((reason) => `<li>${escapeHtml(reason)}</li>`).join("")}</ul>` : `<p>${fraudNoVisibleReasons}</p>`}</article><article><h2>Bestellung</h2>${orderContext}</article></section>${decisionForm}<section class="content-section" aria-labelledby="fraud-history-title"><div class="section-heading"><h2 id="fraud-history-title">Weitere abgeschlossene Prüfungen</h2>${history.length ? "<span>Bis zu 10 Fälle</span>" : ""}</div>${history.length ? `<ol class="timeline">${history.map((entry) => `<li><strong>${escapeHtml(operationalLabel(entry.status))}</strong><span>${escapeHtml(formatDate(entry.resolvedAt))} · <a href="/admin/fraud/${encodeURIComponent(entry.reviewId)}" aria-label="Prüffall ${escapeHtml(entry.reviewId)} öffnen">${escapeHtml(shortIdentifier(entry.reviewId))}</a></span></li>`).join("")}</ol>` : "<p>Für diese Bestellung sind keine weiteren abgeschlossenen Prüfungen verfügbar.</p>"}</section>`;
 };
 
 const financeContent = (

@@ -14,6 +14,7 @@ import {
 import { AdminHttpController } from "../infra/admin/admin-http.js";
 import { AdminOperationsControlMutation } from "../infra/admin/admin-operations-control.js";
 import { AdminSupportOperations } from "../infra/admin/admin-support-operations.js";
+import { PostgresStagingFraudDecisions } from "../infra/admin/staging-fraud-decisions.js";
 import {
   PostgresTransactionBoundary,
   createPostgresPool,
@@ -151,6 +152,10 @@ const controller = new AdminHttpController(
     audit,
     "STAGING",
   ),
+  preflight.status === "READY" &&
+    process.env.KEYRANO_STAGING_FRAUD_DECISIONS_ENABLED === "true"
+    ? new PostgresStagingFraudDecisions(database)
+    : undefined,
 );
 const css = await readFile(
   new URL("../apps/admin/assets/admin.css", import.meta.url),
