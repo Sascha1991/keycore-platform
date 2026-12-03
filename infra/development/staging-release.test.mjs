@@ -444,12 +444,16 @@ it.skipIf(!process.env.KEYCORE_TEST_STAGING_RELEASE_DOCKER)(
           const port =
             name === "wordpress" ? 80 : name === "keycore-admin" ? 3001 : 3000;
           const status = name === "wordpress" && !good ? 503 : 200;
+          const host =
+            name === "wordpress"
+              ? "staging.keyrano.de"
+              : "admin.staging.keyrano.de";
           const application = apps.includes(name);
           service.command = [
             "node",
             "-e",
             application
-              ? `require('node:http').createServer((_, res) => { res.writeHead(${status}); res.end('${label}'); }).listen(${port}, '0.0.0.0')`
+              ? `require('node:http').createServer((req, res) => { const forwarded=req.headers['x-forwarded-proto']; const routed=!forwarded || (forwarded==='https' && req.headers.host==='${host}'); res.writeHead(routed ? ${status} : 308); res.end('${label}'); }).listen(${port}, '0.0.0.0')`
               : "setInterval(() => {}, 60000)",
           ];
         }

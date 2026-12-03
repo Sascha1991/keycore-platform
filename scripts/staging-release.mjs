@@ -9,6 +9,7 @@ import {
   statSync,
   writeFileSync,
 } from "node:fs";
+import { get as httpGet } from "node:http";
 import { isAbsolute, join, relative, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
@@ -475,32 +476,41 @@ function configure(path) {
 
 export async function smokeStaging({ admin, shop }, retryDelay = 1_000) {
   const checks = [
-    [admin, "/health", adminOrigin],
-    [admin, "/admin/login", adminOrigin],
-    [shop, "/", storefrontOrigin],
-    [shop, "/my-account/", storefrontOrigin],
+    ["ADMIN_HEALTH", admin, "/health", adminOrigin],
+    ["ADMIN_LOGIN", admin, "/admin/login", adminOrigin],
+    ["SHOP", shop, "/", storefrontOrigin],
+    ["ACCOUNT", shop, "/my-account/", storefrontOrigin],
   ];
-  for (const [port, path, origin] of checks) {
-    let ok = false;
-    for (let attempt = 0; attempt < 4 && !ok; attempt++) {
+  for (const [name, port, path, origin] of checks) {
+    let status = 0;
+    for (let attempt = 0; attempt < 4 && status !== 200; attempt++) {
       if (attempt)
         await new Promise((resolve) => setTimeout(resolve, retryDelay));
-      try {
-        const response = await fetch(`http://127.0.0.1:${port}${path}`, {
-          headers: {
-            Host: new URL(origin).host,
-            "X-Forwarded-Proto": "https",
+      status = await new Promise((resolve) => {
+        // Node fetch replaces Host with the loopback address, which can redirect WordPress.
+        httpGet(
+          {
+            hostname: "127.0.0.1",
+            port,
+            path,
+            headers: {
+              Host: new URL(origin).host,
+              "X-Forwarded-Proto": "https",
+            },
+            agent: false,
+            signal: AbortSignal.timeout(10_000),
           },
-          redirect: "manual",
-          signal: AbortSignal.timeout(10_000),
-        });
-        ok = response.status === 200;
-        await response.body?.cancel();
-      } catch {
-        /* Report the stable smoke failure only. */
-      }
+          (response) => {
+            resolve(response.statusCode ?? 0);
+            response.destroy();
+          },
+        ).once("error", () => resolve(0));
+      });
     }
-    requireSafety(ok, "STAGING_HTTP_SMOKE_FAILED");
+    requireSafety(
+      status === 200,
+      `STAGING_HTTP_${name}_${status || "UNREACHABLE"}`,
+    );
   }
 }
 
