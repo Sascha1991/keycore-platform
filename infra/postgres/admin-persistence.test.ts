@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 import {
   adminReportAreas,
   correlationId,
+  hashAdminPassword,
   hashAdminSession,
   orderId,
   type AdminReportArea,
@@ -12,6 +13,8 @@ import {
 import { buildReportView } from "../admin/admin-report-model.js";
 import {
   PostgresAdminOrderReadRepository,
+  PostgresAdminPasswordCredentialRepository,
+  PostgresAdminPasswordResetRepository,
   PostgresAdminSessionRepository,
   PostgresAdminStaffRepository,
 } from "./admin-repositories.js";
@@ -374,6 +377,59 @@ describePostgres("secure admin PostgreSQL persistence", () => {
         ],
       );
 
+      const firstStaffPage = await repository.list({
+        filters: {},
+        limit: 1,
+        searchRoles: [],
+        includeActivity: true,
+      });
+      expect(firstStaffPage).toMatchObject({
+        staff: [{ adminId: targetId }],
+        totalCount: 2,
+        metrics: {
+          total: 2,
+          active: 2,
+          additional: 0,
+          roles: { SUPPORT: 1, PROJECT_OWNER: 1 },
+        },
+        activity: [
+          { displayName: "Ada Lovelace", reasonCode: "ADMIN_STAFF_CREATED" },
+        ],
+      });
+      await expect(
+        repository.list({
+          filters: {},
+          limit: 1,
+          after: targetId,
+          searchRoles: [],
+          includeActivity: false,
+        }),
+      ).resolves.toMatchObject({
+        staff: [{ adminId: ownerId }],
+        totalCount: 2,
+        activity: [],
+      });
+      await expect(
+        repository.list({
+          filters: { search: "LovElaCe", status: "ACTIVE", role: "SUPPORT" },
+          limit: 25,
+          searchRoles: [],
+          includeActivity: false,
+        }),
+      ).resolves.toMatchObject({
+        staff: [{ adminId: targetId }],
+        totalCount: 1,
+        metrics: { total: 2 },
+      });
+      await expect(
+        repository.list({
+          filters: { search: "%_" },
+          limit: 25,
+          searchRoles: [],
+          includeActivity: false,
+        }),
+      ).resolves.toMatchObject({ staff: [], totalCount: 0 });
+
       await expect(
         repository.grantPermission(
           targetId,
@@ -437,6 +493,174 @@ describePostgres("secure admin PostgreSQL persistence", () => {
       );
       expect(JSON.stringify(audit.entries)).not.toMatch(
         /session_hash|cookie|authorization|TEST-[A-Z0-9-]+/iu,
+      );
+    } finally {
+      await database.cleanup();
+    }
+  }, 30_000);
+
+  it("enrolls and updates staff, then deletes only disabled accounts without removing their audit trail", async () => {
+    const database = await initDatabase();
+    try {
+      const ownerId = await insertAdmin(database, "a".repeat(64));
+      const id = randomUUID();
+      const staff = new PostgresAdminStaffRepository(database);
+      const reset = new PostgresAdminPasswordResetRepository(database);
+      const credentials = new PostgresAdminPasswordCredentialRepository(
+        database,
+      );
+      const context = {
+        actorId: ownerId,
+        at: now,
+        correlationId: correlationId("corr-admin-staff-lifecycle"),
+        environment: "STAGING" as const,
+      };
+      const original = {
+        displayName: "Synthetic Staff",
+        firstName: "Synthetic",
+        lastName: "Staff",
+        emailNormalized: "staff@example.test",
+      };
+      await expect(
+        staff.create({ ...original, adminId: id, role: "SUPPORT" }, context),
+      ).resolves.toBe("UPDATED");
+      await expect(staff.deleteDisabledProfile(id, context)).resolves.toBe(
+        "DELETE_BLOCKED",
+      );
+      await expect(staff.findDetail(id)).resolves.toMatchObject({
+        status: "ACTIVE",
+      });
+
+      const invitation = {
+        emailNormalized: original.emailNormalized,
+        expiresAt: new Date(now.getTime() + 45 * 60_000),
+        issuedAt: now,
+        resetId: randomUUID(),
+        throttleSince: new Date(now.getTime() - 5 * 60_000),
+        tokenHash: "b".repeat(64),
+      };
+      const passwordHash = await hashAdminPassword(
+        ["synthetic", "staff", "password"].join("-"),
+      );
+      await expect(reset.begin(invitation)).resolves.toEqual({
+        status: "IGNORED",
+      });
+      await expect(
+        reset.begin({ ...invitation, targetAdminId: ownerId }),
+      ).resolves.toEqual({ status: "IGNORED" });
+      await expect(
+        reset.begin({ ...invitation, targetAdminId: id }),
+      ).resolves.toMatchObject({ status: "ISSUED", adminId: id });
+      const complete = {
+        completedAt: new Date(now.getTime() + 1_000),
+        passwordHash,
+        tokenHash: invitation.tokenHash,
+      };
+      await expect(reset.complete(complete)).resolves.toEqual({ adminId: id });
+      await expect(reset.complete(complete)).resolves.toBeNull();
+      const session = {
+        adminId: id,
+        emailNormalized: original.emailNormalized,
+        passwordHash,
+        issuedAt: complete.completedAt,
+        expiresAt: invitation.expiresAt,
+        sessionHash: "e".repeat(64),
+      };
+      await expect(credentials.issueSession(session)).resolves.toBe(true);
+      await expect(
+        database.query(
+          "SELECT 1 FROM admin_password_credentials WHERE admin_id = $1",
+          [id],
+        ),
+      ).resolves.toMatchObject({ rowCount: 1 });
+
+      const later = new Date(now.getTime() + 6 * 60_000);
+      const pending = {
+        ...invitation,
+        issuedAt: later,
+        throttleSince: new Date(later.getTime() - 5 * 60_000),
+        resetId: randomUUID(),
+        tokenHash: "c".repeat(64),
+      };
+      await expect(reset.begin(pending)).resolves.toMatchObject({
+        status: "ISSUED",
+      });
+      const changed = {
+        ...original,
+        displayName: "Synthetic Example",
+        lastName: "Example",
+        emailNormalized: "changed@example.test",
+      };
+      const updated = { ...context, at: new Date(later.getTime() + 1_000) };
+      await expect(staff.updateProfile(id, changed, updated)).resolves.toBe(
+        "UPDATED",
+      );
+      await expect(staff.findDetail(id)).resolves.toMatchObject(changed);
+      await expect(
+        credentials.issueSession({ ...session, sessionHash: "f".repeat(64) }),
+      ).resolves.toBe(false);
+      await expect(
+        database.query(
+          "SELECT revoked_at FROM admin_sessions WHERE admin_id = $1",
+          [id],
+        ),
+      ).resolves.toMatchObject({ rows: [{ revoked_at: updated.at }] });
+      await expect(
+        reset.complete({
+          ...complete,
+          completedAt: updated.at,
+          tokenHash: pending.tokenHash,
+        }),
+      ).resolves.toBeNull();
+      await expect(
+        database.query(
+          "SELECT 1 FROM admin_password_credentials WHERE admin_id = $1",
+          [id],
+        ),
+      ).resolves.toMatchObject({ rowCount: 0 });
+
+      await expect(staff.setStatus(id, "DISABLED", updated)).resolves.toBe(
+        "UPDATED",
+      );
+      await expect(
+        reset.begin({
+          ...invitation,
+          emailNormalized: changed.emailNormalized,
+          targetAdminId: id,
+        }),
+      ).resolves.toEqual({ status: "IGNORED" });
+      await expect(staff.deleteDisabledProfile(id, updated)).resolves.toBe(
+        "UPDATED",
+      );
+      await expect(staff.findDetail(id)).resolves.toBeNull();
+      await expect(
+        database.query(
+          "SELECT 1 FROM admin_password_reset_requests WHERE admin_id = $1",
+          [id],
+        ),
+      ).resolves.toMatchObject({ rowCount: 0 });
+      await expect(staff.deleteDisabledProfile(ownerId, updated)).resolves.toBe(
+        "DELETE_BLOCKED",
+      );
+      const audit = await staff.listAudit({
+        filters: { entityId: id },
+        limit: 20,
+      });
+      expect(audit.entries).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            reasonCode: "ADMIN_STAFF_DELETE_DENIED",
+            outcome: "DENIED",
+          }),
+          expect.objectContaining({
+            reasonCode: "ADMIN_STAFF_DELETED",
+            outcome: "SUCCEEDED",
+          }),
+          expect.objectContaining({
+            reasonCode: "ADMIN_STAFF_PROFILE_UPDATED",
+            outcome: "SUCCEEDED",
+          }),
+        ]),
       );
     } finally {
       await database.cleanup();

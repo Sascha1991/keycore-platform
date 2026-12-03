@@ -270,8 +270,9 @@ final class Account
         $revealed_value = 200 === $status && 'REVEALED' === ($payload['status'] ?? null)
             ? (string) ($payload['value'] ?? '')
             : '';
-        require KEYRANO_PLUGIN_DIR . '/templates/account-reveal.php';
-        exit;
+        $this->render_result_document(__('Sicherer Key-Zugriff', 'keycore-platform'), static function () use ($revealed_value): void {
+            require KEYRANO_PLUGIN_DIR . '/templates/account-reveal.php';
+        });
     }
 
     private function render_claim_response(string $result, int $status): never
@@ -281,8 +282,9 @@ final class Account
         header('Pragma: no-cache', true);
         header('Referrer-Policy: no-referrer', true);
         status_header($status);
-        require KEYRANO_PLUGIN_DIR . '/templates/account-claim-result.php';
-        exit;
+        $this->render_result_document(__('Kauf hinzufügen', 'keycore-platform'), static function () use ($result): void {
+            require KEYRANO_PLUGIN_DIR . '/templates/account-claim-result.php';
+        });
     }
 
     private function render_invoice_failure(int $status): never
@@ -293,8 +295,9 @@ final class Account
         header('Referrer-Policy: no-referrer', true);
         header('X-Content-Type-Options: nosniff', true);
         status_header($status);
-        require KEYRANO_PLUGIN_DIR . '/templates/account-invoice-unavailable.php';
-        exit;
+        $this->render_result_document(__('Rechnung nicht verfügbar', 'keycore-platform'), static function (): void {
+            require KEYRANO_PLUGIN_DIR . '/templates/account-invoice-unavailable.php';
+        });
     }
 
     private function render_support_result(string $result, int $status, ?string $case_id = null, bool $email_accepted = false): never
@@ -304,7 +307,15 @@ final class Account
         header('Pragma: no-cache', true);
         header('Referrer-Policy: no-referrer', true);
         status_header($status);
-        require KEYRANO_PLUGIN_DIR . '/templates/account-support-result.php';
+        $this->render_result_document(__('Support', 'keycore-platform'), static function () use ($result, $case_id, $email_accepted): void {
+            require KEYRANO_PLUGIN_DIR . '/templates/account-support-result.php';
+        });
+    }
+
+    private function render_result_document(string $title, \Closure $render_content): never
+    {
+        $style_url = plugins_url('assets/keyrano.css', KEYRANO_PLUGIN_FILE) . '?ver=' . rawurlencode(Plugin::style_version());
+        require KEYRANO_PLUGIN_DIR . '/templates/account-result-document.php';
         exit;
     }
 }

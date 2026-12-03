@@ -96,5 +96,17 @@ describe("MailpitStagingTransport", () => {
     );
     expect(payload).toContain("2026-09-12T12:45:00.000Z");
     expect(payload).not.toMatch(/password_hash|session_code/iu);
+
+    await expect(
+      transport.sendPasswordReset({
+        emailNormalized: "staff@example.test",
+        expiresAt: new Date("2026-09-12T12:45:00.000Z"),
+        rawToken,
+        invitation: true,
+      }),
+    ).resolves.toEqual({ status: "ACCEPTED" });
+    expect(JSON.stringify(fetch.mock.lastCall)).toContain(
+      "Anmeldekennung: staff@example.test",
+    );
   });
 });

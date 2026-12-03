@@ -97,7 +97,10 @@ const setup = async (identityStatus: "ACTIVE" | "DISABLED") => {
       email === "admin@example.test"
         ? { adminId, identityStatus, passwordHash }
         : null,
-    issueSession: async (input) => void issued.push(input),
+    issueSession: async (input) => {
+      issued.push(input);
+      return true;
+    },
   };
   const audit = new MemoryAudit();
   return {

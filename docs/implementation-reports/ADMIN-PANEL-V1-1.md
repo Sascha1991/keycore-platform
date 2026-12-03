@@ -455,6 +455,30 @@ and the permission for each included topic. PDFs are non-cacheable attachments;
 exports are audited without including report contents. No provider calls,
 database migration or Human-UAT status changes are part of this work.
 
+## Category 11: Staff and roles
+
+The staff workspace separates the overview, dedicated creation form and
+read-only built-in role matrix. Search and status, role and permission
+filters use bounded database reads with signed pagination. KPI and role
+counts summarize the full staff inventory. Recent staff activity is limited
+to explicitly allowlisted audit events and requires audit access. The
+session timestamp is labelled as activity, not as a recorded login.
+
+Staff changes retain the POST, CSRF, exact-Origin, audit and session-revocation
+paths. An authorized project owner can use the profile's settings control to
+edit names and an eligible account's login address in place. Login changes
+invalidate existing credentials,
+pending links and sessions. Staging staff creation sends an invitation with
+the login address and a 45-minute single-use link through Mailpit; the same
+flow supports manually requested resets. Passwords are never displayed or
+mailed. Production account provisioning is unchanged.
+
+Permanent deletion requires a separate explicit confirmation and a disabled
+account. The database enforces that prerequisite again within the deletion
+transaction. The reserved owner, current owner accounts and identities
+needed for other staff's permission history remain protected. Audit records
+are retained.
+
 ## Deployment classification
 
 Migration `037_admin_employee_numbers` reserves employee ID `1001` for the

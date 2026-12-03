@@ -58,12 +58,18 @@ export class MailpitStagingTransport
     readonly emailNormalized: string;
     readonly expiresAt: Date;
     readonly rawToken: string;
+    readonly invitation?: boolean;
   }): Promise<{ readonly status: "ACCEPTED" | "FAILED" }> {
     return this.send(
       input.emailNormalized,
-      "KeyRaNo Admin-Passwort zurücksetzen",
+      input.invitation
+        ? "KeyRaNo Admin: Kennwort vergeben"
+        : "KeyRaNo Admin-Passwort zurücksetzen",
       [
-        "Für Ihr KeyRaNo Admin-Konto wurde eine Passwortänderung angefordert.",
+        input.invitation
+          ? "Für Sie wurde ein KeyRaNo Admin-Profil angelegt. Vergeben Sie ein Kennwort, um sich anmelden zu können."
+          : "Für Ihr KeyRaNo Admin-Konto wurde eine Passwortänderung angefordert.",
+        `Anmeldekennung: ${input.emailNormalized}`,
         `Einmaliger Link: ${this.adminOrigin}/admin/password-reset/${encodeURIComponent(input.rawToken)}`,
         `Gültig bis: ${input.expiresAt.toISOString()}`,
         "Falls Sie diese Änderung nicht angefordert haben, ignorieren Sie diese Nachricht.",

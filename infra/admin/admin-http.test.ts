@@ -2160,15 +2160,27 @@ describe("AdminHttpController", () => {
     ).resolves.toMatchObject({ statusCode: 403 });
 
     const staff = await fixture().handle(authenticated("GET", "/admin/staff"));
-    expect(staff.body).toContain(
+    const createStaffPage = await fixture().handle(
+      authenticated("GET", "/admin/staff/new"),
+    );
+    expect(staff.body).toContain('href="/admin/staff/new"');
+    expect(staff.body).not.toContain('name="first_name"');
+    expect(createStaffPage.body).toContain(
       "Die Mitarbeiter-ID wird automatisch vergeben.",
     );
-    expect(staff.body).not.toContain('name="employee_number"');
+    expect(createStaffPage.body).not.toMatch(
+      /name="(employee_number|password)"/u,
+    );
+    const roles = await fixture().handle(
+      authenticated("GET", "/admin/staff?view=roles&role=SUPPORT"),
+    );
+    expect(roles.body).toContain("Standardrechte");
+    expect(roles.body).toContain("Nicht enthalten");
     expect(staff.statusCode).toBe(200);
     expect(staff.body).toContain("Mitarbeiter &amp; Rollen");
     expect(staff.body).toContain('class="staff-table"');
     expect(staff.body).toContain('data-label="Mitarbeiter-ID"');
-    expect(staff.body).toContain('data-label="Anmeldekennung"');
+    expect(staff.body).toContain("synthetic.staff@example.test");
     expect(staff.body).toContain("Support");
     expect(staff.body).toContain("Aktiv");
     expect(staff.body).toContain(
@@ -2253,10 +2265,154 @@ describe("AdminHttpController", () => {
           { csrf: required(csrf), role: "FINANCE" },
         ),
       ),
+    ).resolves.toMatchObject({ statusCode: 403 });
+    await expect(
+      controller.handle(
+        authenticated(
+          "POST",
+          action,
+          { origin },
+          { csrf: required(csrf), role: "FINANCE", confirm: "yes" },
+        ),
+      ),
     ).resolves.toMatchObject({
       statusCode: 303,
       headers: { Location: detailPath },
     });
+  });
+
+  it("edits staff profile fields in place only after opening the settings control", async () => {
+    const controller = fixture();
+    const path = `/admin/staff/${targetOrderId}`;
+    const view = await controller.handle(authenticated("GET", path));
+    expect(view.body).toContain(
+      `href="${path}?edit=profile#staff-profile" aria-label="Stammdaten bearbeiten"`,
+    );
+    expect(view.body).not.toContain("Stammdaten speichern");
+    expect(view.body).not.toContain('name="first_name"');
+    const editing = await controller.handle(
+      authenticated("GET", `${path}?edit=profile`),
+    );
+    const form =
+      editing.body
+        .split('class="staff-profile-form"')[1]
+        ?.split("</form>")[0] ?? "";
+    expect(form).toContain('name="first_name"');
+    expect(form).toContain('name="last_name"');
+    expect(form).toContain('name="email"');
+    expect(form).toContain("Mitarbeiter-ID");
+    expect(form).toContain("Stammdaten speichern");
+    expect(form).toContain("Änderung der Stammdaten bestätigen");
+    expect(form).toContain(`href="${path}#staff-profile">Abbrechen`);
+    const csrf = required(
+      /name="csrf" value="([a-f0-9]{64})"/u.exec(form)?.[1],
+    );
+    const fields = {
+      csrf,
+      first_name: "Synthetic",
+      last_name: "Staff",
+      email: "example@example.test",
+    };
+    await expect(
+      controller.handle(
+        authenticated("POST", `${path}/profile`, { origin }, fields),
+      ),
+    ).resolves.toMatchObject({ statusCode: 403 });
+    await expect(
+      controller.handle(
+        authenticated(
+          "POST",
+          `${path}/profile`,
+          { origin },
+          { ...fields, confirm: "yes" },
+        ),
+      ),
+    ).resolves.toMatchObject({
+      statusCode: 303,
+      headers: { Location: `${path}?notice=profile-saved` },
+    });
+  });
+
+  it("only enables confirmed deletion for a disabled employee", async () => {
+    const detailPath = `/admin/staff/${targetOrderId}`;
+    const action = `${detailPath}/delete`;
+    for (const staffStatus of ["ACTIVE", "DISABLED"] as const) {
+      const controller = fixture({ staffStatus });
+      const detail = await controller.handle(authenticated("GET", detailPath));
+      const form =
+        detail.body
+          .split('class="inline-form staff-delete-form"')[1]
+          ?.split("</form>")[0] ?? "";
+      expect(form).toContain(
+        staffStatus === "ACTIVE"
+          ? 'type="submit" disabled>Löschen'
+          : 'name="confirm" value="yes" required',
+      );
+      const csrf = required(
+        /name="csrf" value="([a-f0-9]{64})"/u.exec(form)?.[1],
+      );
+      await expect(
+        controller.handle(authenticated("POST", action, { origin }, { csrf })),
+      ).resolves.toMatchObject({ statusCode: 403 });
+      await expect(
+        controller.handle(
+          authenticated("POST", action, { origin }, { csrf, confirm: "yes" }),
+        ),
+      ).resolves.toMatchObject({
+        statusCode: 303,
+        headers: {
+          Location:
+            staffStatus === "ACTIVE"
+              ? `${detailPath}?notice=delete-blocked`
+              : "/admin/staff",
+        },
+      });
+    }
+  });
+
+  it("sends a staff invitation to the newly created identity, not a password", async () => {
+    const invitations: Parameters<AdminPasswordResetPort["requestForStaff"]>[] =
+      [];
+    const controller = fixture({
+      staffMail: async (...args) => {
+        invitations.push(args);
+        return "ACCEPTED";
+      },
+    });
+    const create = await controller.handle(
+      authenticated("GET", "/admin/staff/new"),
+    );
+    const form =
+      create.body.split('action="/admin/staff" method="post"')[1] ?? "";
+    const csrf = required(
+      /name="csrf" value="([a-f0-9]{64})"/u.exec(form)?.[1],
+    );
+    const response = await controller.handle(
+      authenticated(
+        "POST",
+        "/admin/staff",
+        { origin },
+        {
+          csrf,
+          first_name: "Synthetic",
+          last_name: "Employee",
+          email: "new@example.test",
+          role: "SUPPORT",
+        },
+      ),
+    );
+    expect(response.statusCode).toBe(303);
+    expect(invitations).toHaveLength(1);
+    expect(invitations[0]).toEqual([
+      adminId,
+      expect.any(String),
+      "new@example.test",
+      expect.any(String),
+      true,
+    ]);
+    expect(response.headers.Location).toBe(
+      `/admin/staff/${invitations[0]?.[1]}?notice=invite-sent`,
+    );
   });
 
   it("renders the bounded campaign workspace and parses human discount values", async () => {
@@ -2491,6 +2647,8 @@ const fixture = (
       "PROJECT_OWNER" | "SUPPORT" | "FINANCE" | "SECURITY_AUDITOR";
     readonly passwordResetResult?:
       "COMPLETED" | "INVALID_OR_EXPIRED" | "PASSWORD_INVALID";
+    readonly staffMail?: AdminPasswordResetPort["requestForStaff"];
+    readonly staffStatus?: "ACTIVE" | "DISABLED";
   } = {},
 ): AdminHttpController => {
   const audit = options.reportAudit ?? new MemoryAudit();
@@ -2546,6 +2704,7 @@ const fixture = (
         : { authenticated: false },
   };
   const passwordReset: AdminPasswordResetPort = {
+    requestForStaff: options.staffMail ?? (async () => "ACCEPTED"),
     request: async () => ({ accepted: true }),
     reset: async (_token, password, confirmation) =>
       password !== confirmation
@@ -2629,6 +2788,9 @@ const fixture = (
   const staff: AdminStaffRepository = {
     changeRole: async () => "UPDATED",
     create: async () => "UPDATED",
+    updateProfile: async () => "UPDATED",
+    deleteDisabledProfile: async () =>
+      options.staffStatus === "DISABLED" ? "UPDATED" : "DELETE_BLOCKED",
     findDetail: async () => ({
       activeIndividualCapabilities: [],
       adminId: targetOrderId,
@@ -2652,26 +2814,31 @@ const fixture = (
           role: "SUPPORT",
         },
       ],
-      status: "ACTIVE",
+      status: options.staffStatus ?? "ACTIVE",
       updatedAt: new Date("2026-09-01T09:00:00.000Z"),
     }),
     grantPermission: async () => "UPDATED",
-    list: async () => [
-      {
-        adminId: targetOrderId,
-        createdAt: new Date("2026-09-01T09:00:00.000Z"),
-        displayName: "Synthetic <script>alert(1)</script> Staff",
-        emailNormalized: "synthetic.staff@example.test",
-        employeeNumber: "STAFF-001",
-        firstName: "Synthetic",
-        hasAdditionalPermissions: false,
-        lastLoginAt: null,
-        lastName: "Staff",
-        role: "SUPPORT",
-        status: "ACTIVE",
-        updatedAt: new Date("2026-09-01T09:00:00.000Z"),
-      },
-    ],
+    list: async () => ({
+      totalCount: 1,
+      metrics: { total: 1, active: 1, additional: 0, roles: { SUPPORT: 1 } },
+      activity: [],
+      staff: [
+        {
+          adminId: targetOrderId,
+          createdAt: new Date("2026-09-01T09:00:00.000Z"),
+          displayName: "Synthetic <script>alert(1)</script> Staff",
+          emailNormalized: "synthetic.staff@example.test",
+          employeeNumber: "STAFF-001",
+          firstName: "Synthetic",
+          hasAdditionalPermissions: false,
+          lastLoginAt: null,
+          lastName: "Staff",
+          role: "SUPPORT",
+          status: "ACTIVE",
+          updatedAt: new Date("2026-09-01T09:00:00.000Z"),
+        },
+      ],
+    }),
     listAudit: async () => ({
       entries: [
         {

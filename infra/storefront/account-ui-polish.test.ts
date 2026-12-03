@@ -6,7 +6,23 @@ const cssPath = "apps/wordpress/keycore-platform/assets/keyrano.css";
 const ordersTemplatePath =
   "apps/wordpress/keycore-platform/templates/account-orders.php";
 
-describe("KeyRaNo account purchase presentation", () => {
+describe("KeyRaNo account presentation", () => {
+  it("styles the WooCommerce account even without a plugin-rendered surface", async () => {
+    const css = await readFile(cssPath, "utf8");
+    expect(css).toMatch(
+      /body\.woocommerce-account,\s*body\.woocommerce-account \.wp-site-blocks,\s*body\.woocommerce-account main\s*\{\s*background: #0c0b12;\s*color: #f7f5ff;/u,
+    );
+    expect(css).toContain(
+      "body.woocommerce-account .woocommerce-MyAccount-navigation ul",
+    );
+    expect(css).toContain(
+      "body.woocommerce-account .woocommerce :is(.input-text, select)",
+    );
+    expect(css).toContain(
+      "body.woocommerce-account .woocommerce table.shop_table",
+    );
+  });
+
   it("keeps purchase status pills dark and readable inside the account UI", async () => {
     const css = await readFile(cssPath, "utf8");
 

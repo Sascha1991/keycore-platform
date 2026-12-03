@@ -11,7 +11,7 @@ import type {
   AdminPrincipal,
   AdminStaffDetail,
   AdminStaffService,
-  AdminStaffSummary,
+  AdminStaffWorkspace,
   AdminAuditEntry,
   AdminRole,
   AdminCapability,
@@ -63,6 +63,10 @@ import {
   adminProductLifecycleValues,
   adminProductPlatformValues,
   adminRoles,
+  canAssignAdminRole,
+  canCreateStaff,
+  canManageStaffProfiles,
+  capabilitiesForRole,
   createAdminCsrf,
   effectivePromotionStatus,
   hasAdminCapability,
@@ -71,6 +75,7 @@ import {
   orderId,
   operationsCapabilities,
   productTypes,
+  sensitiveAdminCapabilities,
   PromotionConflictError,
 } from "../../packages/platform/src/contracts.js";
 import type { StagingDelayedFulfillmentPort } from "../storefront/staging-delayed-fulfillment.js";
@@ -388,7 +393,9 @@ export class AdminHttpController {
         );
       }
       if (request.method === "GET" && request.path === "/admin/staff")
-        return await this.staffList(principal);
+        return await this.staffList(principal, request.query);
+      if (request.method === "GET" && request.path === "/admin/staff/new")
+        return this.staffCreatePage(principal);
       if (request.path === "/admin/staff" && request.method === "POST")
         return await this.createStaff(principal, request);
       if (request.method === "GET" && request.path === "/admin/audit")
@@ -421,9 +428,14 @@ export class AdminHttpController {
         request.path,
       );
       if (request.method === "GET" && staffDetailMatch?.[1])
-        return await this.staffDetail(principal, staffDetailMatch[1]);
+        return await this.staffDetail(
+          principal,
+          staffDetailMatch[1],
+          request.query.get("notice"),
+          request.query.get("edit") === "profile",
+        );
       const staffMutationMatch =
-        /^\/admin\/staff\/([0-9a-f-]{36})\/(disable|enable|role|permissions\/(grant|revoke))$/iu.exec(
+        /^\/admin\/staff\/([0-9a-f-]{36})\/(disable|enable|role|profile|password-link|delete|permissions\/(grant|revoke))$/iu.exec(
           request.path,
         );
       if (staffMutationMatch?.[1] && staffMutationMatch[2]) {
@@ -2051,16 +2063,64 @@ export class AdminHttpController {
 
   private async staffList(
     principal: AdminPrincipal,
+    query: URLSearchParams,
   ): Promise<AdminHttpResponse> {
-    const rows = await this.staff.list(principal, newAdminCorrelationId());
-    const createPath = "/admin/staff";
+    const keys = [
+      "search",
+      "status",
+      "role",
+      "extra",
+      "view",
+      "cursor",
+      "panel",
+    ];
+    rejectDuplicateParameters(query, keys);
+    const search = query.get("search")?.trim().toLocaleLowerCase("de-DE");
+    const workspace = await this.staff.list(
+      principal,
+      newAdminCorrelationId(),
+      {
+        ...Object.fromEntries(
+          keys.flatMap((key) => {
+            const value = query.get(key);
+            return value ? [[key, value]] : [];
+          }),
+        ),
+        searchRoles: search
+          ? adminRoles.filter((role) =>
+              adminRoleLabel(role).toLocaleLowerCase("de-DE").includes(search),
+            )
+          : [],
+      },
+    );
+    return this.render(
+      200,
+      staffListContent(workspace, principal, query.get("panel") === "filters"),
+      principal,
+    );
+  }
+
+  private staffCreatePage(
+    principal: AdminPrincipal,
+    statusCode = 200,
+    values: Readonly<Record<string, string>> = {},
+  ): AdminHttpResponse {
+    if (
+      !hasAdminCapability(principal, "STAFF_VIEW") ||
+      !canCreateStaff(principal)
+    )
+      throw new AdminAccessError("ADMIN_ACCESS_DENIED");
     const csrf = createAdminCsrf(
       principal,
       "POST",
-      createPath,
+      "/admin/staff",
       this.config.csrfSecret,
     );
-    return this.render(200, staffListContent(rows, principal, csrf), principal);
+    return this.render(
+      statusCode,
+      staffCreateContent(csrf, values, statusCode === 400, principal),
+      principal,
+    );
   }
 
   private async createStaff(
@@ -2075,22 +2135,43 @@ export class AdminHttpController {
         errorContent("Anfrage nicht verfügbar."),
         principal,
       );
-    const adminId = await this.staff.create(
-      principal,
-      {
-        email: request.form.get("email") ?? "",
-        firstName: request.form.get("first_name") ?? "",
-        lastName: request.form.get("last_name") ?? "",
-        role: request.form.get("role") ?? "",
-      },
-      newAdminCorrelationId(),
-    );
-    return locationRedirect(`/admin/staff/${adminId}`);
+    const values = {
+      email: request.form.get("email") ?? "",
+      firstName: request.form.get("first_name") ?? "",
+      lastName: request.form.get("last_name") ?? "",
+      role: request.form.get("role") ?? "",
+    };
+    try {
+      const adminId = await this.staff.create(
+        principal,
+        values,
+        newAdminCorrelationId(),
+      );
+      const delivery = await this.passwordReset.requestForStaff(
+        principal.adminId,
+        adminId,
+        values.email,
+        newAdminCorrelationId(),
+        true,
+      );
+      return locationRedirect(
+        `/admin/staff/${adminId}?notice=${delivery === "ACCEPTED" ? "invite-sent" : "mail-failed"}`,
+      );
+    } catch (error) {
+      if (
+        error instanceof AdminAccessError &&
+        error.reasonCode === "ADMIN_INPUT_INVALID"
+      )
+        return this.staffCreatePage(principal, 400, values);
+      throw error;
+    }
   }
 
   private async staffDetail(
     principal: AdminPrincipal,
     adminId: string,
+    notice: string | null,
+    editProfile: boolean,
   ): Promise<AdminHttpResponse> {
     const detail = await this.staff.detail(
       principal,
@@ -2099,7 +2180,13 @@ export class AdminHttpController {
     );
     return this.render(
       200,
-      staffDetailContent(detail, principal, this.config.csrfSecret),
+      staffDetailContent(
+        detail,
+        principal,
+        this.config.csrfSecret,
+        notice,
+        editProfile,
+      ),
       principal,
     );
   }
@@ -2113,21 +2200,83 @@ export class AdminHttpController {
     const path = `/admin/staff/${adminId}/${action}`;
     const fields =
       action === "role"
-        ? ["csrf", "role"]
-        : action.startsWith("permissions/")
-          ? [
-              "csrf",
-              "capability",
-              ...(action.endsWith("grant") ? ["reason"] : []),
-            ]
-          : ["csrf"];
-    if (!this.validSensitivePost(request, principal, path, fields))
+        ? ["csrf", "role", "confirm"]
+        : action === "profile"
+          ? ["csrf", "first_name", "last_name", "email", "confirm"]
+          : action.startsWith("permissions/")
+            ? [
+                "csrf",
+                "capability",
+                "confirm",
+                ...(action.endsWith("grant") ? ["reason"] : []),
+              ]
+            : ["csrf", "confirm"];
+    if (
+      !this.validSensitivePost(request, principal, path, fields) ||
+      request.form.get("confirm") !== "yes"
+    )
       return this.render(
         403,
         errorContent("Anfrage nicht verfügbar."),
         principal,
       );
     const correlationId = newAdminCorrelationId();
+    if (action === "profile") {
+      try {
+        await this.staff.updateProfile(
+          principal,
+          adminId,
+          {
+            firstName: request.form.get("first_name") ?? "",
+            lastName: request.form.get("last_name") ?? "",
+            email: request.form.get("email") ?? "",
+          },
+          correlationId,
+        );
+      } catch (error) {
+        if (
+          error instanceof AdminAccessError &&
+          error.reasonCode === "ADMIN_INPUT_INVALID"
+        )
+          return locationRedirect(
+            `/admin/staff/${adminId}?edit=profile&notice=profile-invalid#staff-profile`,
+          );
+        throw error;
+      }
+      return locationRedirect(`/admin/staff/${adminId}?notice=profile-saved`);
+    }
+    if (action === "delete") {
+      const deleted = await this.staff.deleteProfile(
+        principal,
+        adminId,
+        correlationId,
+      );
+      return locationRedirect(
+        deleted
+          ? "/admin/staff"
+          : `/admin/staff/${adminId}?notice=delete-blocked`,
+      );
+    }
+    if (action === "password-link") {
+      const target = await this.staff.credentialTarget(
+        principal,
+        adminId,
+        correlationId,
+      );
+      const delivery =
+        target.emailNormalized && target.status === "ACTIVE"
+          ? await this.passwordReset.requestForStaff(
+              principal.adminId,
+              adminId,
+              target.emailNormalized,
+              correlationId,
+              false,
+            )
+          : "UNAVAILABLE";
+      return locationRedirect(
+        `/admin/staff/${adminId}?notice=${delivery === "ACCEPTED" ? "reset-sent" : "mail-failed"}`,
+      );
+    }
     if (action === "disable" || action === "enable")
       await this.staff.setStatus(
         principal,
@@ -2259,7 +2408,7 @@ const page = (
   additionalHeaders: Readonly<Record<string, string>> = {},
   csrfSecret?: string,
 ): AdminHttpResponse => ({
-  body: `<!doctype html><html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>KeyRaNo Admin</title><link rel="stylesheet" href="/admin/assets/admin.css?v=1.1.24"></head><body>${principal ? shell(content, principal, requiredSecret(csrfSecret)) : `<main class="standalone">${content}</main>`}</body></html>`,
+  body: `<!doctype html><html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>KeyRaNo Admin</title><link rel="stylesheet" href="/admin/assets/admin.css?v=1.1.35"></head><body>${principal ? shell(content, principal, requiredSecret(csrfSecret)) : `<main class="standalone">${content}</main>`}</body></html>`,
   headers: securityHeaders(additionalHeaders),
   statusCode,
 });
@@ -2414,6 +2563,7 @@ const navigationLink = (
   `<a href="${path}"${current ? ' aria-current="page"' : ""}>${icon(iconName)}<span>${label}</span></a>`;
 
 const currentAdminSection = (content: string): string => {
+  if (content.includes('class="staff-detail-identity"')) return "/admin/staff";
   const title = /<h1>([^<]+)<\/h1>/u.exec(content)?.[1] ?? "";
   if (title === "Übersicht") return "/admin/";
   if (title.includes("Bestell")) return "/admin/orders";
@@ -4606,47 +4756,308 @@ const stateItem = (label: string, status: string): string =>
   `<div><span>${escapeHtml(label)}</span><strong class="status status-${escapeHtml(status.toLowerCase())}">${escapeHtml(operationalLabel(status))}</strong></div>`;
 const detailRow = (label: string, value: string): string =>
   `<dl><dt>${escapeHtml(label)}</dt><dd>${escapeHtml(value)}</dd></dl>`;
+const staffUrl = (
+  filters: AdminStaffWorkspace["filters"],
+  updates: Record<string, string | undefined> = {},
+) => {
+  const query = new URLSearchParams();
+  for (const [key, value] of Object.entries({ ...filters, ...updates }))
+    if (value) query.set(key, value);
+  return `/admin/staff${query.size ? `?${query}` : ""}`;
+};
+
 const staffListContent = (
-  staff: readonly AdminStaffSummary[],
+  workspace: AdminStaffWorkspace,
   principal: AdminPrincipal,
-  csrf: string,
+  filtersOpen: boolean,
 ): string => {
-  const rows =
-    staff.length === 0
-      ? '<div class="empty-state"><strong>Keine Mitarbeitenden vorhanden</strong></div>'
-      : `<div class="table-wrap"><table class="staff-table"><thead><tr><th scope="col">Name</th><th scope="col">Mitarbeiter-ID</th><th scope="col">Anmeldekennung</th><th scope="col">Rolle</th><th scope="col">Status</th><th scope="col">Zusätzliche Berechtigungen</th><th scope="col">Letzte Anmeldung</th><th scope="col">Erstellt</th><th scope="col">Aktionen</th></tr></thead><tbody>${staff.map((item) => `<tr><td data-label="Name">${escapeHtml(item.displayName)}</td><td data-label="Mitarbeiter-ID" class="order-reference">${escapeHtml(item.employeeNumber ?? item.adminId)}</td><td data-label="Anmeldekennung">${escapeHtml(item.emailNormalized ?? "Nicht eingerichtet")}</td><td data-label="Rolle">${escapeHtml(item.role ? adminRoleLabel(item.role) : "Keine aktive Rolle")}</td><td data-label="Status"><span class="status status-${item.status.toLowerCase()}">${escapeHtml(adminStaffStatusLabel(item.status))}</span></td><td data-label="Zusätzliche Berechtigungen">${item.hasAdditionalPermissions ? "Ja" : "Nein"}</td><td data-label="Letzte Anmeldung">${item.lastLoginAt ? escapeHtml(formatDate(item.lastLoginAt)) : "Nie"}</td><td data-label="Erstellt">${escapeHtml(formatDate(item.createdAt))}</td><td data-label="Aktionen"><a href="/admin/staff/${encodeURIComponent(item.adminId)}">Öffnen</a></td></tr>`).join("")}</tbody></table></div>`;
-  const create = hasAdminCapability(principal, "STAFF_MANAGE")
-    ? `<section class="content-section"><div class="section-heading"><h2>Mitarbeiter anlegen</h2></div><form class="staff-form" method="post" action="/admin/staff"><input type="hidden" name="csrf" value="${csrf}"><label>Vorname<input name="first_name" maxlength="80" required></label><label>Nachname<input name="last_name" maxlength="80" required></label><label>E-Mail / Anmeldekennung (optional)<input name="email" type="email" maxlength="254"></label><label>Rolle<select name="role">${roleOptions()}</select></label><button type="submit">Mitarbeiter anlegen</button></form><p class="muted">Die Mitarbeiter-ID wird automatisch vergeben. Es wird kein Passwort und keine Anmeldemöglichkeit erzeugt.</p></section>`
+  const { staff, metrics, filters, activity } = workspace;
+  const rolesView = filters.view === "roles";
+  const filterActive = Boolean(filters.status || filters.role || filters.extra);
+  const createAction = canCreateStaff(principal)
+    ? '<a class="button icon-button-text" href="/admin/staff/new">' +
+      icon("user-plus") +
+      " Mitarbeiter hinzufügen</a>"
     : "";
-  return `${pageActionBar("Mitarbeiter & Rollen", "Mitarbeiterkonten, Rollen und wirksame Berechtigungen sicher verwalten.", hasAdminCapability(principal, "STAFF_MANAGE") ? '<a class="button" href="#staff-create">Mitarbeiter hinzufügen</a>' : "")}<section class="metric-grid" aria-label="Mitarbeiterkennzahlen">${metric("Mitarbeitende", staff.length, { icon: "MA", detail: "Gesamt" })}${metric("Aktiv", staff.filter((item) => item.status === "ACTIVE").length, { icon: "AK", detail: "Aktive Konten" })}${metric("Inaktiv", staff.filter((item) => item.status !== "ACTIVE").length, { icon: "IN", detail: "Nicht aktive Konten" })}${metric("Mit Zusatzrechten", staff.filter((item) => item.hasAdditionalPermissions).length, { icon: "ZR", detail: "Individuelle Berechtigungen" })}</section><section class="content-section staff-section flush"><div class="section-heading"><h2>Mitarbeitende</h2><span>${staff.length} Einträge</span></div>${rows}</section>${create.replace('<section class="content-section">', '<section class="content-section" id="staff-create">')}`;
+  const search = !rolesView
+    ? `<form class="page-search staff-search" action="/admin/staff" method="get"><label for="staff-search">Mitarbeitende suchen</label>${[
+        "status",
+        "role",
+        "extra",
+      ]
+        .map((key) => {
+          const val = filters[key as "status" | "role" | "extra"];
+          return val
+            ? `<input type="hidden" name="${key}" value="${val}">`
+            : "";
+        })
+        .join(
+          "",
+        )}<input id="staff-search" type="search" name="search" maxlength="160" placeholder="Name, E-Mail oder Rolle" value="${escapeHtml(filters.search ?? "")}"><button type="submit">${icon("search")} Suchen</button></form>`
+    : "";
+  const actionBar = pageActionBar(
+    "Mitarbeiter & Rollen",
+    rolesView
+      ? "Standardrechte der Systemrollen"
+      : "Mitarbeiterkonten, Rollen und Berechtigungen",
+    search +
+      (!rolesView
+        ? `<a class="button-quiet icon-button-text" href="${escapeHtml(staffUrl(filters, { panel: "filters" }))}#staff-filters">${icon("filter")} Filter</a>`
+        : "") +
+      createAction,
+  );
+  const tabs = `<nav class="section-tabs" aria-label="Mitarbeiterbereich"><a href="/admin/staff"${!rolesView ? ' aria-current="page"' : ""}>Mitarbeitende</a><a href="/admin/staff?view=roles"${rolesView ? ' aria-current="page"' : ""}>Systemrollen</a></nav>`;
+  const roleSummary = `<section class="content-section staff-role-summary"><div class="section-heading"><h2>Rollenübersicht</h2><a href="/admin/staff?view=roles">Matrix</a></div><ul>${adminRoles.map((role) => `<li><a href="${escapeHtml(staffUrl({ view: "roles", role }))}"><span>${escapeHtml(adminRoleLabel(role))}</span><strong>${formatCount(metrics.roles[role] ?? 0)}</strong></a></li>`).join("")}</ul></section>`;
+  const recent = hasAdminCapability(principal, "AUDIT_VIEW")
+    ? `<section class="content-section staff-activity"><div class="section-heading"><h2>Letzte Aktivitäten</h2><a href="/admin/audit">Audit</a></div>${activity.length ? `<ul>${activity.map((event) => `<li><strong>${escapeHtml(adminAuditCodeLabel(event.reasonCode))}</strong><span>${event.displayName ? `${escapeHtml(event.displayName)} · ` : ""}${escapeHtml(formatDate(event.timestampUtc))}</span></li>`).join("")}</ul>` : emptyState("Keine Mitarbeiteraktivitäten", "Es wurden noch keine passenden Vorgänge protokolliert.")}</section>`
+    : "";
+  if (rolesView)
+    return `${actionBar}${tabs}${staffRolesView(metrics.roles, filters.role)}`;
+  const card = (
+    label: string,
+    value: number,
+    iconName: AdminIconName,
+    status?: "ACTIVE" | "DISABLED",
+    extra?: "yes",
+    role?: AdminRole,
+  ) =>
+    metric(label, formatCount(value), {
+      iconName,
+      href: staffUrl(filters, { status, extra, role }),
+      selected:
+        filters.role === role &&
+        filters.status === status &&
+        filters.extra === extra,
+      detail: "Gesamtbestand",
+    });
+  const cards =
+    card("Mitarbeitende", metrics.total, "users") +
+    card("Aktive Konten", metrics.active, "check", "ACTIVE") +
+    card(
+      "Deaktivierte Konten",
+      metrics.total - metrics.active,
+      "failure",
+      "DISABLED",
+    ) +
+    card(
+      "Projektinhaber",
+      metrics.roles.PROJECT_OWNER ?? 0,
+      "shield",
+      undefined,
+      undefined,
+      "PROJECT_OWNER",
+    ) +
+    card("Mit Zusatzrechten", metrics.additional, "settings", undefined, "yes");
+  const filter = `<details class="filter-panel staff-filters" id="staff-filters"${filterActive || filtersOpen ? " open" : ""}><summary>${icon("filter")} Filter</summary><form action="/admin/staff" method="get" class="filter-bar staff-filter-form">${filters.search ? `<input type="hidden" name="search" value="${escapeHtml(filters.search)}">` : ""}<label>Status<select name="status"><option value="">Alle</option>${(["ACTIVE", "DISABLED"] as const).map((value) => `<option value="${value}"${filters.status === value ? " selected" : ""}>${escapeHtml(adminStaffStatusLabel(value))}</option>`).join("")}</select></label><label>Rolle<select name="role"><option value="">Alle</option>${roleOptions(filters.role)}</select></label><label>Zusatzrechte<select name="extra"><option value="">Alle</option><option value="yes"${filters.extra === "yes" ? " selected" : ""}>Mit Zusatzrechten</option></select></label><button type="submit">Anwenden</button><a class="reset-link" href="/admin/staff">Zurücksetzen</a></form></details>`;
+  const rows = staff
+    .map((item) => {
+      const url = `/admin/staff/${encodeURIComponent(item.adminId)}`;
+      return `<tr><td data-label="Name"><span class="staff-person"><span class="avatar" aria-hidden="true">${icon("user")}</span><span class="cell-stack"><a href="${url}">${escapeHtml(item.displayName)}</a><small>${escapeHtml(item.emailNormalized ?? "Keine Anmeldekennung")}</small>${item.adminId === principal.adminId ? '<small class="staff-own-account">Eigenes Konto</small>' : ""}</span></span></td><td data-label="Mitarbeiter-ID" class="order-reference">${escapeHtml(item.employeeNumber ?? "Nicht vergeben")}</td><td data-label="Rolle">${escapeHtml(item.role ? adminRoleLabel(item.role) : "Keine aktive Rolle")}</td><td data-label="Status"><span class="status status-${item.status.toLowerCase()}">${escapeHtml(adminStaffStatusLabel(item.status))}</span></td><td data-label="Zusatzrechte">${item.hasAdditionalPermissions ? "Ja" : "Nein"}</td><td data-label="Letzte Sitzungsaktivität">${item.lastLoginAt ? escapeHtml(formatDate(item.lastLoginAt)) : "Nicht verfügbar"}</td><td data-label="Aktionen"><a class="row-action" href="${url}" aria-label="Mitarbeiterdetails für ${escapeHtml(item.displayName)} öffnen">Öffnen ${icon("arrow")}</a></td></tr>`;
+    })
+    .join("");
+  const table = `<div class="table-wrap"><table class="staff-table"><thead><tr><th scope="col">Name</th><th scope="col">Mitarbeiter-ID</th><th scope="col">Rolle</th><th scope="col">Status</th><th scope="col">Zusatzrechte</th><th scope="col">Letzte Sitzungsaktivität</th><th scope="col">Aktionen</th></tr></thead><tbody>${rows}</tbody></table></div>`;
+  const paging =
+    workspace.hasCursor || workspace.nextCursor
+      ? `<nav class="staff-pagination" aria-label="Mitarbeitende blättern">${workspace.hasCursor ? `<a class="button-quiet" href="${escapeHtml(staffUrl(filters))}">Erste Seite</a>` : ""}${workspace.nextCursor ? `<a class="button-quiet icon-button-text" href="${escapeHtml(staffUrl(filters, { cursor: workspace.nextCursor }))}">Nächste Seite ${icon("arrow")}</a>` : ""}</nav>`
+      : "";
+  return `${actionBar}${tabs}<section class="metric-grid staff-metrics" aria-label="Mitarbeiterkennzahlen">${cards}</section>${filter}<div class="staff-workspace"><section class="content-section staff-section flush"><div class="section-heading"><h2>Mitarbeitende</h2><span>${formatCount(workspace.totalCount)} Treffer</span></div>${table}${staff.length ? "" : emptyState("Keine passenden Mitarbeitenden", "Für die ausgewählten Filter gibt es keine Einträge.")}${paging}</section><div class="staff-secondary">${roleSummary}${recent}</div></div>`;
+};
+
+const staffCreateContent = (
+  csrf: string,
+  values: Readonly<Record<string, string>>,
+  failed: boolean,
+  principal: AdminPrincipal,
+): string => {
+  const value = (name: string) => escapeHtml(values[name] ?? "");
+  const roles = adminRoles.filter((role) =>
+    canAssignAdminRole(principal, role),
+  );
+  return `${pageActionBar("Mitarbeiter hinzufügen", "Mitarbeiterprofil und Standardrolle anlegen.", '<a class="button-quiet" href="/admin/staff">Zurück zu Mitarbeitenden</a>')}<section class="content-section staff-create-section"><div class="section-heading"><h2>Stammdaten und Rolle</h2></div>${failed ? '<p class="form-error" role="alert">Bitte prüfe die Eingaben. Die Anmeldekennung darf noch nicht vergeben sein.</p>' : ""}<form class="staff-form" action="/admin/staff" method="post"><input type="hidden" name="csrf" value="${escapeHtml(csrf)}"><label>Vorname<input name="first_name" autocomplete="given-name" maxlength="80" required value="${value("firstName")}"></label><label>Nachname<input name="last_name" autocomplete="family-name" maxlength="80" required value="${value("lastName")}"></label><label>E-Mail / Anmeldekennung<input name="email" type="email" required autocomplete="email" maxlength="254" value="${value("email")}"></label><label>Rolle<select name="role" required><option value="">Bitte wählen</option>${roles.map((role) => `<option value="${role}"${values.role === role ? " selected" : ""}>${escapeHtml(adminRoleLabel(role))}</option>`).join("")}</select></label><div class="staff-form-actions"><p>Die Mitarbeiter-ID wird automatisch vergeben. Der Mitarbeiter erhält einen einmaligen Link per Staging-Mail zur eigenen Kennwortvergabe.</p><button type="submit" class="icon-button-text">${icon("user-plus")} Anlegen und Einladung senden</button></div></form></section>`;
+};
+
+const staffRolesView = (
+  counts: AdminStaffWorkspace["metrics"]["roles"],
+  activeRole?: AdminRole,
+) => {
+  const roles = activeRole ? [activeRole] : adminRoles;
+  const groups = new Map<string, AdminCapability[]>();
+  const roleDefaults = roles.map((role) => new Set(capabilitiesForRole(role)));
+  for (const capability of adminCapabilities) {
+    const area = /^(STAFF|ROLE|PERMISSION)_/u.test(capability)
+      ? "Mitarbeitende und Rollen"
+      : /^(CATALOG|SUPPLIER|PROMOTION)_/u.test(capability)
+        ? "Katalog, Lieferanten und Rabatte"
+        : /^(FINANCE|REPORT|REFUND)_/u.test(capability)
+          ? "Finanzen und Berichte"
+          : /^(ORDER|CUSTOMER|SUPPORT)_/u.test(capability)
+            ? "Bestellungen, Kunden und Support"
+            : "Sicherheit und Betrieb";
+    const group = groups.get(area) ?? [];
+    group.push(capability);
+    groups.set(area, group);
+  }
+  const rows = [...groups]
+    .map(
+      ([label, permissions]) =>
+        `<tbody><tr class="staff-matrix-group"><th scope="rowgroup" colspan="${roles.length + 1}">${label}</th></tr>${permissions.map((cap) => `<tr><th scope="row">${escapeHtml(adminCapabilityLabel(cap))}</th>${roleDefaults.map((defaults) => (defaults.has(cap) ? '<td><span class="staff-permitted">Erlaubt</span></td>' : "<td>Nicht enthalten</td>")).join("")}</tr>`).join("")}</tbody>`,
+    )
+    .join("");
+  return `<section class="content-section"><div class="section-heading"><h2>${activeRole ? escapeHtml(adminRoleLabel(activeRole)) : "Berechtigungsmatrix"}</h2><span>Systemrollen · Standardrechte</span></div><nav class="section-tabs" aria-label="Systemrolle auswählen"><a href="/admin/staff?view=roles"${!activeRole ? ' aria-current="page"' : ""}>Alle</a>${adminRoles.map((role) => `<a href="/admin/staff?view=roles&amp;role=${role}"${activeRole === role ? ' aria-current="page"' : ""}>${escapeHtml(adminRoleLabel(role))}</a>`).join("")}</nav><div class="table-wrap staff-matrix-wrap" tabindex="0" role="region" aria-label="Rechte der Systemrollen"><table class="staff-matrix"><thead><tr><th scope="col">Berechtigung</th>${roles.map((role) => `<th scope="col"><a href="/admin/staff?role=${role}">${escapeHtml(adminRoleLabel(role))}</a><small>${formatCount(counts[role] ?? 0)} Konten</small></th>`).join("")}</tr></thead>${rows}</table></div></section>`;
 };
 
 const staffDetailContent = (
   staff: AdminStaffDetail,
   principal: AdminPrincipal,
   secret: string,
+  notice: string | null,
+  editProfile: boolean,
 ): string => {
   const path = (suffix: string) => `/admin/staff/${staff.adminId}/${suffix}`;
   const csrfFor = (suffix: string) =>
     createAdminCsrf(principal, "POST", path(suffix), secret);
-  const roleForm = hasAdminCapability(principal, "ROLE_ASSIGN")
-    ? `<form class="inline-form" method="post" action="${path("role")}"><input type="hidden" name="csrf" value="${csrfFor("role")}"><label>Neue Rolle<select name="role">${roleOptions(staff.role)}</select></label><button type="submit">Rolle ändern</button></form>`
+  const self = staff.adminId === principal.adminId;
+  const protectedOwner =
+    staff.role === "PROJECT_OWNER" || staff.employeeNumber === "1001";
+  const profileManager = canManageStaffProfiles(principal);
+  const feedback = new Map([
+    [
+      "invite-sent",
+      "Die Einladung zur Kennwortvergabe wurde an die Staging-Mailbox gesendet.",
+    ],
+    [
+      "reset-sent",
+      "Der Einmal-Link zur Kennwortvergabe wurde an die Staging-Mailbox gesendet.",
+    ],
+    [
+      "mail-failed",
+      "Der Link konnte nicht versendet werden. Prüfe Kontostatus und Anmeldekennung. Ein erneuter Versuch ist nach der Wartezeit möglich.",
+    ],
+    [
+      "profile-saved",
+      "Stammdaten gespeichert. Nach einer Änderung der Anmeldekennung benötigt das Konto einen neuen Kennwort-Link.",
+    ],
+    [
+      "profile-invalid",
+      "Die Stammdaten sind ungültig oder die Anmeldekennung ist bereits vergeben.",
+    ],
+    [
+      "delete-blocked",
+      "Das Konto kann nicht gelöscht werden. Es muss deaktiviert sein und darf keine geschützten Verknüpfungen haben.",
+    ],
+  ]).get(notice ?? "");
+  const roleChoices = adminRoles.filter((role) =>
+    canAssignAdminRole(principal, role),
+  );
+  const confirmation = (label: string) =>
+    `<label class="staff-confirm"><input type="checkbox" name="confirm" value="yes" required> ${label}</label>`;
+  const profilePath = `/admin/staff/${staff.adminId}`;
+  const editing = profileManager && editProfile;
+  const lockedLogin = self || protectedOwner;
+  const profileField = (label: string, value: string | null, input: string) =>
+    `<label class="detail-row staff-profile-field"><span>${label}</span><input ${input} value="${escapeHtml(value ?? "")}"></label>`;
+  const profileRows = [
+    editing
+      ? profileField(
+          "Vorname",
+          staff.firstName,
+          'name="first_name" autocomplete="given-name" required maxlength="80"',
+        )
+      : detailRow("Vorname", staff.firstName ?? "Nicht hinterlegt"),
+    editing
+      ? profileField(
+          "Nachname",
+          staff.lastName,
+          'name="last_name" autocomplete="family-name" required maxlength="80"',
+        )
+      : detailRow("Nachname", staff.lastName ?? "Nicht hinterlegt"),
+    detailRow("Mitarbeiter-ID", staff.employeeNumber ?? "Nicht vergeben"),
+    editing && !lockedLogin
+      ? profileField(
+          "E-Mail / Anmeldekennung",
+          staff.emailNormalized,
+          'type="email" name="email" autocomplete="email" required maxlength="254"',
+        )
+      : detailRow(
+          "Anmeldekennung",
+          staff.emailNormalized ?? "Nicht eingerichtet",
+        ),
+    detailRow("Status", adminStaffStatusLabel(staff.status)),
+    detailRow("Erstellt", formatDate(staff.createdAt)),
+    detailRow("Geändert", formatDate(staff.updatedAt)),
+    detailRow(
+      "Letzte Sitzungsaktivität",
+      staff.lastLoginAt ? formatDate(staff.lastLoginAt) : "Nicht verfügbar",
+    ),
+  ].join("");
+  const profileControl =
+    profileManager && !editing
+      ? `<a class="button-quiet staff-edit-toggle" href="${profilePath}?edit=profile#staff-profile" aria-label="Stammdaten bearbeiten" title="Stammdaten bearbeiten">${icon("settings")}</a>`
+      : "";
+  const profileContent = editing
+    ? `<form class="staff-profile-form" method="post" action="${path("profile")}"><input type="hidden" name="csrf" value="${csrfFor("profile")}">${lockedLogin ? `<input type="hidden" name="email" value="${escapeHtml(staff.emailNormalized ?? "")}">` : ""}${profileRows}<div class="staff-profile-actions">${confirmation("Änderung der Stammdaten bestätigen")}<button type="submit">Stammdaten speichern</button><a class="button-quiet" href="${profilePath}#staff-profile">Abbrechen</a></div></form>`
+    : profileRows;
+  const passwordForm =
+    profileManager && !self
+      ? `<section class="content-section"><div class="section-heading"><h2>Kennwort</h2></div><p>Das Kennwort ist nicht einsehbar. Das Konto vergibt ein neues Kennwort über den einmaligen Link.</p><form class="inline-form" action="${path("password-link")}" method="post"><input type="hidden" name="csrf" value="${csrfFor("password-link")}">${confirmation("Link an die hinterlegte Adresse senden")}<button type="submit"${staff.status !== "ACTIVE" || !staff.emailNormalized ? " disabled" : ""}>${icon("file")} Kennwort-Link senden</button></form></section>`
+      : "";
+  const canDelete = staff.status === "DISABLED" && !self && !protectedOwner;
+  const deleteForm = profileManager
+    ? `<form class="inline-form staff-delete-form" action="${path("delete")}" method="post"><input type="hidden" name="csrf" value="${csrfFor("delete")}">${canDelete ? confirmation("Profil unwiderruflich löschen") : `<p class="muted">${self || protectedOwner ? "Das eigene Konto und Projektinhaberkonten sind geschützt." : "Voraussetzung: Konto deaktiviert."}</p>`}<button class="button-warning" type="submit"${canDelete ? "" : " disabled"}>Löschen</button></form>`
     : "";
+  const roleForm =
+    !self && roleChoices.length
+      ? `<form class="inline-form" method="post" action="${path("role")}"><input type="hidden" name="csrf" value="${csrfFor("role")}"><label>Neue Rolle<select name="role" required><option value="">Bitte wählen</option>${roleChoices
+          .filter((role) => role !== staff.role)
+          .map(
+            (role) =>
+              `<option value="${role}">${escapeHtml(adminRoleLabel(role))}</option>`,
+          )
+          .join(
+            "",
+          )}</select></label>${confirmation("Rollenänderung bestätigen")}<button type="submit">Rolle ändern</button></form>`
+      : "";
   const statusAction = staff.status === "ACTIVE" ? "disable" : "enable";
-  const statusForm = hasAdminCapability(principal, "STAFF_MANAGE")
-    ? `<form class="inline-form" method="post" action="${path(statusAction)}"><input type="hidden" name="csrf" value="${csrfFor(statusAction)}"><button class="button-secondary" type="submit">${staff.status === "ACTIVE" ? "Mitarbeiter deaktivieren" : "Mitarbeiter reaktivieren"}</button></form>`
-    : "";
-  const permissionForm = hasAdminCapability(
-    principal,
-    "PERMISSION_OVERRIDE_MANAGE",
-  )
-    ? `<form class="inline-form" method="post" action="${path("permissions/grant")}"><input type="hidden" name="csrf" value="${csrfFor("permissions/grant")}"><label>Zusätzliche Berechtigung<select name="capability">${capabilityOptions(staff.activeIndividualCapabilities)}</select></label><label>Grund (optional)<input name="reason" maxlength="240"></label><button type="submit">Berechtigung erteilen</button></form>`
+  const statusForm =
+    !self && hasAdminCapability(principal, "STAFF_MANAGE")
+      ? `<form class="inline-form" method="post" action="${path(statusAction)}"><input type="hidden" name="csrf" value="${csrfFor(statusAction)}">${confirmation("Statusänderung bestätigen")}<button class="button-secondary" type="submit">${staff.status === "ACTIVE" ? "Mitarbeiter deaktivieren" : "Mitarbeiter reaktivieren"}</button></form>`
+      : "";
+  const manageGrants =
+    !self && hasAdminCapability(principal, "PERMISSION_OVERRIDE_MANAGE");
+  const grantable = manageGrants
+    ? adminCapabilities.filter(
+        (capability) =>
+          hasAdminCapability(principal, capability) &&
+          !staff.effectiveCapabilities.includes(capability) &&
+          (!(sensitiveAdminCapabilities as readonly AdminCapability[]).includes(
+            capability,
+          ) ||
+            principal.roles.includes("PROJECT_OWNER")),
+      )
+    : [];
+  const permissionForm = grantable.length
+    ? `<form class="inline-form" method="post" action="${path("permissions/grant")}"><input type="hidden" name="csrf" value="${csrfFor("permissions/grant")}"><label>Zusätzliche Berechtigung<select name="capability" required><option value="">Bitte wählen</option>${grantable.map((capability) => `<option value="${capability}">${escapeHtml(adminCapabilityLabel(capability))}</option>`).join("")}</select></label><label>Grund (optional)<input name="reason" maxlength="240"></label>${confirmation("Erteilung bestätigen")}<button type="submit">Berechtigung erteilen</button></form>`
     : "";
   const grants =
     staff.activeIndividualCapabilities.length === 0
       ? '<div class="empty-state"><strong>Keine individuellen Berechtigungen</strong></div>'
-      : `<ul class="capability-list">${staff.activeIndividualCapabilities.map((capability) => `<li><span>${escapeHtml(adminCapabilityLabel(capability))}</span>${hasAdminCapability(principal, "PERMISSION_OVERRIDE_MANAGE") ? `<form method="post" action="${path("permissions/revoke")}"><input type="hidden" name="csrf" value="${csrfFor("permissions/revoke")}"><input type="hidden" name="capability" value="${escapeHtml(capability)}"><button class="button-secondary" type="submit">Widerrufen</button></form>` : ""}</li>`).join("")}</ul>`;
-  return `<header class="page-heading"><p>Mitarbeiterdetails</p><h1>${escapeHtml(staff.displayName)}</h1></header><section class="detail-grid"><article><h2>Stammdaten</h2>${detailRow("Vorname", staff.firstName ?? "Nicht hinterlegt")}${detailRow("Nachname", staff.lastName ?? "Nicht hinterlegt")}${detailRow("Mitarbeiter-ID", staff.employeeNumber ?? staff.adminId)}${detailRow("Anmeldekennung", staff.emailNormalized ?? "Nicht eingerichtet")}${detailRow("Status", adminStaffStatusLabel(staff.status))}${detailRow("Erstellt", formatDate(staff.createdAt))}${detailRow("Geändert", formatDate(staff.updatedAt))}</article><article><h2>Rolle</h2>${detailRow("Primäre Rolle", staff.role ? adminRoleLabel(staff.role) : "Keine aktive Rolle")}${roleForm}</article></section><section class="content-section"><div class="section-heading"><h2>Standardberechtigungen</h2></div>${capabilityList(staff.roleCapabilities)}</section><section class="content-section"><div class="section-heading"><h2>Zusätzliche Berechtigungen</h2></div>${grants}${permissionForm}</section><section class="content-section"><div class="section-heading"><h2>Effektive Berechtigungen</h2></div>${capabilityList(staff.effectiveCapabilities)}</section><section class="content-section"><div class="section-heading"><h2>Rollen- und Berechtigungsverlauf</h2></div><ol class="timeline">${staff.roleHistory.map((entry) => `<li><strong>${escapeHtml(adminRoleLabel(entry.role))}</strong><span>${escapeHtml(formatDate(entry.grantedAt))}${entry.revokedAt ? ` · widerrufen ${escapeHtml(formatDate(entry.revokedAt))}` : " · aktiv"}</span></li>`).join("")}${staff.permissionHistory.map((entry) => `<li><strong>${escapeHtml(adminCapabilityLabel(entry.capability))}</strong><span>${escapeHtml(formatDate(entry.grantedAt))}${entry.revokedAt ? ` · widerrufen ${escapeHtml(formatDate(entry.revokedAt))}` : " · aktiv"}</span></li>`).join("")}</ol></section><section class="content-section sensitive"><div class="section-heading"><h2>Sicherheitsaktionen</h2></div>${statusForm}<p class="muted">Rollen- und Berechtigungsänderungen widerrufen aktive Sitzungen.</p></section>`;
+      : `<ul class="capability-list">${staff.activeIndividualCapabilities.map((capability) => `<li><span>${escapeHtml(adminCapabilityLabel(capability))}</span>${manageGrants ? `<form class="staff-revoke-form" method="post" action="${path("permissions/revoke")}"><input type="hidden" name="csrf" value="${csrfFor("permissions/revoke")}"><input type="hidden" name="capability" value="${escapeHtml(capability)}">${confirmation("Widerruf bestätigen")}<button class="button-secondary" type="submit">Widerrufen</button></form>` : ""}</li>`).join("")}</ul>`;
+  const auditLink = hasAdminCapability(principal, "AUDIT_VIEW")
+    ? `<a class="button-quiet" href="/admin/audit?entity_id=${encodeURIComponent(staff.adminId)}">Audit-Einträge</a>`
+    : "";
+  const detailHeader = pageActionBar(
+    staff.displayName,
+    "Mitarbeiterdetails",
+    '<a class="button-quiet" href="/admin/staff">Zurück zu Mitarbeitenden</a>' +
+      auditLink,
+  );
+  const currentPermissions = staff.effectiveCapabilities
+    .map(
+      (capability) =>
+        `<li><strong>${escapeHtml(adminCapabilityLabel(capability))}</strong><span class="muted">${staff.roleCapabilities.includes(capability) ? "Standardrecht der Rolle" : ""}${staff.activeIndividualCapabilities.includes(capability) ? `${staff.roleCapabilities.includes(capability) ? " · " : ""}Individuell erteilt` : ""}</span></li>`,
+    )
+    .join("");
+  return `${detailHeader}${feedback ? `<p class="notice" role="status">${escapeHtml(feedback)}</p>` : ""}<div class="staff-detail-identity"><span class="avatar" aria-hidden="true">${icon("user")}</span><span class="status status-${staff.status.toLowerCase()}">${escapeHtml(adminStaffStatusLabel(staff.status))}</span>${staff.employeeNumber ? `<span class="table-reference">Mitarbeiter-ID ${escapeHtml(staff.employeeNumber)}</span>` : ""}</div><section class="detail-grid"><article id="staff-profile"><div class="section-heading staff-profile-heading"><h2>Stammdaten</h2>${profileControl}</div>${profileContent}</article><article><h2>Rolle</h2>${detailRow("Primäre Rolle", staff.role ? adminRoleLabel(staff.role) : "Keine aktive Rolle")}${roleForm}</article></section><section class="content-section"><div class="section-heading"><h2>Standardberechtigungen</h2></div>${capabilityList(staff.roleCapabilities)}</section><section class="content-section"><div class="section-heading"><h2>Zusätzliche Berechtigungen</h2></div>${grants}${permissionForm}</section><section class="content-section"><div class="section-heading"><h2>Effektive Berechtigungen</h2></div>${currentPermissions ? `<ul class="capability-list staff-effective">${currentPermissions}</ul>` : capabilityList([])}</section><section class="content-section"><div class="section-heading"><h2>Rollen- und Berechtigungsverlauf</h2></div><ol class="timeline">${staff.roleHistory.map((entry) => `<li><strong>${escapeHtml(adminRoleLabel(entry.role))}</strong><span>${escapeHtml(formatDate(entry.grantedAt))}${entry.revokedAt ? ` · widerrufen ${escapeHtml(formatDate(entry.revokedAt))}` : " · aktiv"}</span></li>`).join("")}${staff.permissionHistory.map((entry) => `<li><strong>${escapeHtml(adminCapabilityLabel(entry.capability))}</strong><span>${escapeHtml(formatDate(entry.grantedAt))}${entry.revokedAt ? ` · widerrufen ${escapeHtml(formatDate(entry.revokedAt))}` : " · aktiv"}</span></li>`).join("")}</ol></section>${passwordForm}<section class="content-section sensitive"><div class="section-heading"><h2>Sicherheitsaktionen</h2></div>${statusForm}${deleteForm}<p class="muted">Rollen- und Berechtigungsänderungen widerrufen aktive Sitzungen.</p></section>`;
 };
 
 const auditContent = (
@@ -4677,14 +5088,6 @@ const roleOptions = (selected?: AdminRole | null): string =>
     .map(
       (role) =>
         `<option value="${role}"${selected === role ? " selected" : ""}>${escapeHtml(adminRoleLabel(role))}</option>`,
-    )
-    .join("");
-const capabilityOptions = (excluded: readonly AdminCapability[]): string =>
-  adminCapabilities
-    .filter((capability) => !excluded.includes(capability))
-    .map(
-      (capability) =>
-        `<option value="${capability}">${escapeHtml(adminCapabilityLabel(capability))}</option>`,
     )
     .join("");
 const capabilityList = (capabilities: readonly AdminCapability[]): string =>

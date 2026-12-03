@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- Expanded Admin staff management with search, filters, a role matrix, inline
+  profile editing and staging mail invitations for password setup. Permanent
+  deletion requires a disabled account and explicit confirmation; auditing and
+  owner protections are retained.
+- Applied the KeyRaNo account theme to native WooCommerce account pages and
+  standalone account result pages.
+- Retained the deterministic 50,000-offer price-lock test without a
+  machine-dependent two-second performance assertion.
+
 - Expanded Admin `Berichte & Statistiken` with eight permission-scoped topics,
   shared Berlin calendar filters, daily trends, previous-period KPI comparisons
   and independently filtered, audited PDF exports without customer identifiers.
