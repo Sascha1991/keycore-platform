@@ -12,7 +12,7 @@ permissions:
 jobs:
   node:
     name: Node foundation checks
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     services:
       postgres:
         image: postgres:16.10-alpine
@@ -50,8 +50,13 @@ jobs:
       - name: Install PostgreSQL recovery client tools
         run: |
           sudo apt-get update
-          sudo apt-get install --yes postgresql-client
+          sudo apt-get install --yes postgresql-client-16
+          pg_client_bin=/usr/lib/postgresql/16/bin
+          # Keep the native restore client on the same major as the service.
+          export PATH="$pg_client_bin:$PATH"
+          echo "$pg_client_bin" >> "$GITHUB_PATH"
           pg_dump --version
+          pg_restore --version
       - run: npm run check
       - name: Run KS-11-02 acceptance suite
         id: e2e_acceptance
