@@ -311,6 +311,7 @@ export interface AdminSupportCaseSummary {
 export interface AdminFraudReviewSummary {
   readonly reviewId: string;
   readonly orderId: string;
+  readonly orderReference: string;
   readonly status: string;
   readonly reasonCodes: readonly string[];
   readonly openedAt: Date;
@@ -997,7 +998,7 @@ export class AdminOperationsService {
       items.push(
         ...fraud.items.map((item) => ({
           category: "FRAUD" as const,
-          detail: `Bestellung ${item.orderId}`,
+          detail: `Bestellung ${item.orderReference}`,
           href: `/admin/fraud/${encodeURIComponent(item.reviewId)}`,
           id: `fraud:${item.reviewId}`,
           occurredAt: item.openedAt,

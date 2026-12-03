@@ -261,6 +261,24 @@ describe.skipIf(!connectionString)("PostgresFraudRiskRepository", () => {
       expect(context).not.toHaveProperty("guestClaimStatus");
       expect(context).not.toHaveProperty("encryptedSecretAvailable");
       expect(context).not.toHaveProperty("externalSupplierOrderId");
+      expect(context?.operatorReference).toBe(approved.orderReference);
+      for (const search of [
+        approved.orderReference,
+        approved.orderReference.toLowerCase(),
+        approved.reviewId,
+        approved.orderId,
+      ]) {
+        await expect(
+          admin.listFraudReviews({ limit: 1, status: "APPROVED", search }),
+        ).resolves.toMatchObject({
+          items: [
+            {
+              reviewId: approved.reviewId,
+              orderReference: approved.orderReference,
+            },
+          ],
+        });
+      }
       await expect(admin.fraudReviewMetrics()).resolves.toEqual({
         total: 5,
         open: 1,

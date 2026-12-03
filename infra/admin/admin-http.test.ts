@@ -695,6 +695,8 @@ describe("AdminHttpController", () => {
     const owner = fixture();
     const queue = await owner.handle(authenticated("GET", "/admin/fraud"));
     expect(queue.body).toContain(`href="${path}"`);
+    expect(queue.body).toContain(`${orderLink}>KR0000001</a>`);
+    expect(queue.body).not.toContain(`${orderLink}>${targetOrderId}</a>`);
     expect(queue.body).toContain(
       "Manuelle Prüfung erforderlich, Zahlungsprüfung, Bestellmuster",
     );
@@ -726,7 +728,9 @@ describe("AdminHttpController", () => {
     const auditor = fixture({ role: "SECURITY_AUDITOR" });
     const auditDetail = await auditor.handle(authenticated("GET", path));
     expect(auditDetail.statusCode).toBe(200);
-    expect(auditDetail.body).toContain(targetOrderId);
+    expect(auditDetail.body).toContain(
+      "<dt>Bestellnummer</dt><dd>KR0000001</dd>",
+    );
     expect(auditDetail.body).not.toContain(orderLink);
     expect(auditDetail.body).not.toContain("customer@example.test");
     expect(auditDetail.body).not.toContain("Arena Eleven");
@@ -1396,6 +1400,7 @@ describe("AdminHttpController", () => {
     expect(ownerResponse.body).toContain(
       "Manuelle Betrugsprüfung erforderlich",
     );
+    expect(ownerResponse.body).toContain("Bestellung KR0000001");
     expect(ownerResponse.body).toContain(
       `href="/admin/fraud/${fraudReviewId}"`,
     );
@@ -2098,6 +2103,7 @@ const fixture = (
   const fraudReview = {
     openedAt: new Date("2026-09-02T09:00:00.000Z"),
     orderId: targetOrderId,
+    orderReference: "KR0000001",
     reasonCodes: options.fraudReasons ?? [
       "MANUAL_REVIEW_POLICY_MATCH",
       "PAYMENT_NOT_CONFIRMED",

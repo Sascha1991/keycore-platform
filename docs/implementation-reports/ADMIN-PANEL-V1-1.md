@@ -362,6 +362,9 @@ The four KPI counts come from the full PostgreSQL review queue, independently
 of search, status and pagination. The KPI links filter the list without opening
 the detail filter or dropping the current search. The review table keeps its
 column headings when empty.
+The order column and related notices use the same readable order reference as
+the order workspace. The queue accepts that reference or a technical ID in
+search; linking to the order still requires the order-view capability.
 
 The fraud statistics use the same unfiltered PostgreSQL aggregate, including
 cancelled reviews and the oldest open review's timestamp. The average decision

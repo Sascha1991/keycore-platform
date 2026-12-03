@@ -25,6 +25,7 @@ import type { Queryable } from "./client.js";
 interface FraudReviewRow {
   readonly id: string;
   readonly order_id: string;
+  readonly order_reference: string;
   readonly status: string;
   readonly reason_codes: string[];
   readonly opened_at: Date;
@@ -32,11 +33,12 @@ interface FraudReviewRow {
 }
 
 const fraudReviewColumns =
-  "review.id::text, review.order_id::text, review.status, review.reason_codes, review.opened_at, review.resolved_at";
+  "review.id::text, review.order_id::text, orders.operator_reference AS order_reference, review.status, review.reason_codes, review.opened_at, review.resolved_at";
 
 const mapFraudReview = (row: FraudReviewRow): AdminFraudReviewSummary => ({
   openedAt: row.opened_at,
   orderId: row.order_id,
+  orderReference: row.order_reference,
   reasonCodes: row.reason_codes,
   resolvedAt: row.resolved_at,
   reviewId: row.id,
@@ -936,10 +938,12 @@ export class PostgresAdminOperationsRepository implements AdminOperationsReposit
       values.push(value);
       return `$${values.length}`;
     };
-    if (input.search)
+    if (input.search) {
+      const search = parameter(input.search);
       predicates.push(
-        `(review.id::text = ${parameter(input.search)} OR review.order_id::text = ${parameter(input.search)})`,
+        `(review.id::text = lower(${search}) OR review.order_id::text = lower(${search}) OR orders.operator_reference = upper(${search}))`,
       );
+    }
     if (input.status)
       predicates.push(`review.status = ${parameter(input.status)}`);
     if (input.after)
@@ -950,6 +954,7 @@ export class PostgresAdminOperationsRepository implements AdminOperationsReposit
       `
       SELECT ${fraudReviewColumns}
       FROM fraud_manual_review_cases review
+      JOIN keycore_orders orders ON orders.id = review.order_id
       ${where(predicates)}
       ORDER BY review.opened_at DESC, review.id DESC
       LIMIT ${parameter(input.limit + 1)}
@@ -1015,6 +1020,7 @@ export class PostgresAdminOperationsRepository implements AdminOperationsReposit
     const { rows } = await this.database.query<FraudReviewRow>(
       `SELECT ${fraudReviewColumns}
        FROM fraud_manual_review_cases review
+       JOIN keycore_orders orders ON orders.id = review.order_id
        WHERE review.id = $1::uuid`,
       [reviewId],
     );
