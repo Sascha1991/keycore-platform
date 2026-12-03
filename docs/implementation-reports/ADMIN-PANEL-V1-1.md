@@ -170,7 +170,7 @@ contract was introduced.
 | Mitarbeiter & Rollen         | `ALIGNED`: real staff lifecycle and permission actions retained in the denser layout                                                          |
 | Produkte / Katalog           | `READY_FOR_HUMAN_BROWSER_REVIEW`: global KPIs, real filters, bounded detail and semantic fallback media; no unsafe write or invented price    |
 | Rabatte & Kampagnen          | `HUMAN_ACCEPTED`: authoritative code-required Campaign management, checkout application and immutable Order evidence                          |
-| Support                      | `ALIGNED`: real cases, priorities, customer-visible/internal messages and transitions                                                         |
+| Support                      | `HUMAN_ACCEPTED`: customer and internal ticket creation, short IDs, message visibility, transitions and attributable activity                 |
 | Admin-Panel Gesamt           | `PARTIALLY_ALIGNED`: shared visual language and operational modules; deep workflows remain constrained by existing authority                  |
 | Markierte Produkt-Action-Bar | `ALIGNED`: reusable title/description/search/filter/action composition implemented                                                            |
 
@@ -271,6 +271,8 @@ the authoritative total remains 11/18 PASS.
 Category 06/13 Human browser review is `HUMAN_ACCEPTED`. This category review
 also does not add or change a KS-11-07 result; the authoritative total remains
 11/18 PASS.
+Category 07/13 Human browser review is `HUMAN_ACCEPTED` as of 2026-12-03.
+The local category acceptance does not add a KS-11-07 scenario result.
 UAT-014 and UAT-017 remain technically ready but not Human-PASS. UAT-008,
 UAT-010, UAT-011, UAT-013 and UAT-016 remain blocked at their documented UI or
 identity boundaries. Human Acceptance remains `IN_REVIEW`, Human Approval
@@ -335,7 +337,166 @@ Earlier V1.1 validation before this extension:
   16/16 passed, catalog scale 10/10 passed, concurrency 38/38 passed, recovery
   2/2 passed, PHP/WordPress passed and both Compose configurations passed.
 
+## Category 07 Support review
+
+The Support KPI cards use the shared centered icon treatment for total cases,
+open cases, work in progress, and high-priority cases.
+
+- The local review covered the Support list and detail, short-ID search,
+  status filters, and customer confirmation with a matching Support ID in
+  private staging Mailpit. The customer can also find the short ID in the list
+  and detail.
+- Customer-visible replies and internal notes stayed separated. Customer
+  replies appeared in Admin. Priority stayed internal, and resolved and closed
+  cases retained customer-visible history with the reply form hidden.
+- Admin ticket creation recorded an internal first note and a central audit
+  event without the note body. The unassigned ticket was absent from the
+  customer list, and direct access from the customer account was denied.
+- The activity timeline displayed recorded transitions, actor names and
+  employee IDs, including employee ID `1001` for the local Staging Project Owner.
+
+## Category 08 Fraud Review
+
+The Fraud Review workspace uses the shared action bar and centered KPI icons.
+The four KPI counts come from the full PostgreSQL review queue, independently
+of search, status and pagination. The KPI links filter the list without opening
+the detail filter or dropping the current search. The review table keeps its
+column headings when empty.
+The order column and related notices use the same readable order reference as
+the order workspace. The queue accepts that reference or a technical ID in
+search; linking to the order still requires the order-view capability.
+
+The fraud statistics use the same unfiltered PostgreSQL aggregate, including
+cancelled reviews and the oldest open review's timestamp. The average decision
+time is measured from opening to resolution for approved or rejected reviews
+with nonnegative durations. Open and cancelled cases are excluded; the UI
+shows the sample size and distinguishes missing data from zero.
+
+The review trend counts the last 14 Berlin calendar days, including the current
+partial day. New cases use the opening date; approvals and rejections use the
+resolution date and exclude invalid negative durations and cancellations.
+The database returns only daily aggregates, independent of list filters.
+
+The dashboard links authorized viewers to the open fraud queue under
+Handlungsbedarf using the same open count as the fraud workspace. Order KPIs
+continue to count orders, not fraud cases. The notification center links each
+authorized open-fraud notice directly to its review detail.
+
+Each review opens a read-only detail with its status, opening and resolution
+timestamps. The list and detail share an explicit mapping from known risk
+reasons to deduplicated German categories. Unknown or non-display reasons
+are omitted and no rule identifiers, thresholds, or raw reasons are shown.
+The order link requires order-view
+permission. With that permission, the detail also shows the order number,
+product, quantity, amount, payment and order statuses, and the available
+contact email from the order summary. It does not load claim or fulfillment
+secret records. Review and order-context reads are audited without including
+raw reasons or internal risk signals. Open cases show their elapsed wait and
+the risk-block notice. Resolved cases show the fixed duration between opening
+and resolution. The detail also lists up to ten other resolved reviews for
+the same order, most recent resolution first, without operator identities or
+internal signals. The detail read records the review ID as its audit target.
+The default workspace remains read-only. An explicitly enabled, preflight-ready
+synthetic staging Admin can resolve a current V1 review for a synthetic
+storefront order. The decision requires a case-specific CSRF token, exact
+Origin, both review capabilities and explicit human confirmation. The case and
+audit record commit together. The action does not change the order, start a
+checkout, contact a provider or grant product-key access. No Human-UAT result
+or production approval follows from the automated tests.
+
+On 2026-12-03, the human tester used the isolated local staging Admin as the
+synthetic Operations reviewer. The list showed readable order references.
+The tester approved `KR0000001` and rejected `KR0000002`. A read-only
+PostgreSQL check confirmed the matching terminal review states and exactly
+one successful audit event per case, with matching operator, timestamp, and
+resolution. Both orders remained awaiting payment with procurement and
+fulfillment not started, zero fulfillment operations, and zero claim
+challenges. The existing UAT environment was not used. This confirms the
+local synthetic workflow only, not hosted UAT-010/UAT-011 or production approval.
+
+## Category 09 Finance
+
+The Finance workspace separates captured payments from refunds in a responsive
+KPI row, a payment summary by currency, and a dedicated refund panel.
+The default all-time snapshot preserves the existing captured-payment
+contract; Dashboard and Reports keep their existing metric scope.
+
+Bounded periods (up to 92 Berlin calendar days) count the first persisted
+KeyCore transition per order and financial event type, not order creation,
+current status, or the last update. A capture is attributed to its own date,
+even if the order is refunded later. Full refunds use the full order amount;
+partial refunds are counted without guessing their amount. Legacy orders
+without matching transitions remain in the all-time snapshot only. The period
+drives the KPIs, chart, latest 12 events, and the audited daily aggregate CSV.
+The previous comparison is the immediately preceding equal-length span and
+is only shown with data. The CSV omits order IDs, customer data, and provider
+references, and neutralizes spreadsheet formulas.
+
+The workspace does not infer a payment method from the provider, present a
+quoted supplier acquisition amount as settled expense, or claim tax, margin,
+invoice, or accounting completeness.
+
+## Category 10: Reports and statistics
+
+The Reports workspace is separate from Finance. Its overview and eight topic
+views share a Berlin calendar range (default: last 30 days; custom: at most
+92 inclusive days) and use the immediately preceding equally long period
+for KPI comparisons. Topic views cover orders and fulfillment, customers,
+catalog, suppliers, promotions, support, fraud and finance. Daily series
+and breakdowns use the same range; ranked groups are capped at 12 per currency.
+Topic KPI cards open a focused detail with days that contributed to the
+selected value, its prior-period comparison, and related breakdowns where
+available. They also list the contributing records in pages of 25, using the
+same source, date basis and predicate as the metric. The Orders topic lists all
+matching orders even before selecting a KPI. Individual records require the
+topic's permission and are not included in PDF exports. Customer names are not
+stored in the KeyCore customer model; the list uses the stored email, current
+verification state and order count within the selected period.
+
+Each measure names its time basis: event timestamp for recorded payments,
+successful deliveries, decisions and redemptions; creation or start dates
+for cohorts whose current status is shown. Captures match the Finance event
+ledger, not order creation. Currency amounts are never combined. The reports
+do not estimate net revenue, margin, conversion, or missing refund amounts.
+
+The independently filtered PDF can cover one topic or all authorized topics,
+with optional daily activity values. The view and export require `REPORT_VIEW`
+and the permission for each included topic. PDFs are non-cacheable attachments;
+exports are audited without including report contents. No provider calls,
+database migration or Human-UAT status changes are part of this work.
+
+## Category 11: Staff and roles
+
+The staff workspace separates the overview, dedicated creation form and
+read-only built-in role matrix. Search and status, role and permission
+filters use bounded database reads with signed pagination. KPI and role
+counts summarize the full staff inventory. Recent staff activity is limited
+to explicitly allowlisted audit events and requires audit access. The
+session timestamp is labelled as activity, not as a recorded login.
+
+Staff changes retain the POST, CSRF, exact-Origin, audit and session-revocation
+paths. An authorized project owner can use the profile's settings control to
+edit names and an eligible account's login address in place. Login changes
+invalidate existing credentials,
+pending links and sessions. Staging staff creation sends an invitation with
+the login address and a 45-minute single-use link through Mailpit; the same
+flow supports manually requested resets. Passwords are never displayed or
+mailed. Production account provisioning is unchanged.
+
+Permanent deletion requires a separate explicit confirmation and a disabled
+account. The database enforces that prerequisite again within the deletion
+transaction. The reserved owner, current owner accounts and identities
+needed for other staff's permission history remain protected. Audit records
+are retained.
+
 ## Deployment classification
+
+Migration `037_admin_employee_numbers` reserves employee ID `1001` for the
+synthetic Staging Project Owner. Staff creation assigns an ID from a database
+sequence starting at `1002` or above existing numeric IDs. It preserves
+existing staff IDs and rejects a conflicting assignment of the reserved ID.
+Rolling back removes automatic allocation and preserves IDs issued to
+managed employees. A later reapplication resumes above those IDs.
 
 The current V1.1 branch is `MIGRATION_REQUIRED`. Category 06 adds reversible
 migration `036_promotion_campaigns`; existing volumes and all established

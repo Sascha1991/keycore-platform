@@ -58,12 +58,18 @@ export class MailpitStagingTransport
     readonly emailNormalized: string;
     readonly expiresAt: Date;
     readonly rawToken: string;
+    readonly invitation?: boolean;
   }): Promise<{ readonly status: "ACCEPTED" | "FAILED" }> {
     return this.send(
       input.emailNormalized,
-      "KeyRaNo Admin-Passwort zurücksetzen",
+      input.invitation
+        ? "KeyRaNo Admin: Kennwort vergeben"
+        : "KeyRaNo Admin-Passwort zurücksetzen",
       [
-        "Für Ihr KeyRaNo Admin-Konto wurde eine Passwortänderung angefordert.",
+        input.invitation
+          ? "Für Sie wurde ein KeyRaNo Admin-Profil angelegt. Vergeben Sie ein Kennwort, um sich anmelden zu können."
+          : "Für Ihr KeyRaNo Admin-Konto wurde eine Passwortänderung angefordert.",
+        `Anmeldekennung: ${input.emailNormalized}`,
         `Einmaliger Link: ${this.adminOrigin}/admin/password-reset/${encodeURIComponent(input.rawToken)}`,
         `Gültig bis: ${input.expiresAt.toISOString()}`,
         "Falls Sie diese Änderung nicht angefordert haben, ignorieren Sie diese Nachricht.",
@@ -107,6 +113,22 @@ export class MailpitStagingTransport
       input.emailNormalized,
       "Dein synthetischer KeyRaNo Kauf ist bereit",
       "Dein Kauf ist jetzt in deinem KeyRaNo-Konto bereit. Melde dich an und öffne „Meine Käufe“. Diese Nachricht enthält keinen Produktschlüssel.",
+    );
+  }
+
+  public async sendSupportConfirmation(
+    emailNormalized: string,
+    caseId: string,
+  ): Promise<{ readonly status: "ACCEPTED" | "FAILED" }> {
+    if (!isSyntheticRecipient(emailNormalized)) return { status: "FAILED" };
+    return this.send(
+      emailNormalized,
+      "KeyRaNo: Ihre Supportanfrage ist eingegangen",
+      [
+        "Wir haben Ihre Supportanfrage erhalten.",
+        `Support-ID: ${caseId.slice(0, 13)}`,
+        "Den Status finden Sie in Ihrem Kundenkonto unter „Support“.",
+      ].join("\n\n"),
     );
   }
 

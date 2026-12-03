@@ -3,12 +3,18 @@ import { randomUUID } from "node:crypto";
 import { describe, expect, it } from "vitest";
 
 import {
+  adminReportAreas,
   correlationId,
+  hashAdminPassword,
   hashAdminSession,
   orderId,
+  type AdminReportArea,
 } from "../../packages/platform/src/contracts.js";
+import { buildReportView } from "../admin/admin-report-model.js";
 import {
   PostgresAdminOrderReadRepository,
+  PostgresAdminPasswordCredentialRepository,
+  PostgresAdminPasswordResetRepository,
   PostgresAdminSessionRepository,
   PostgresAdminStaffRepository,
 } from "./admin-repositories.js";
@@ -26,6 +32,160 @@ const hmacMaterial = [
 ].join("-");
 
 describePostgres("secure admin PostgreSQL persistence", () => {
+  it("reports dated financial events by Berlin calendar day without counting replays or unknown partial amounts", async () => {
+    const database = await initDatabase();
+    try {
+      const product = await insertProduct(database);
+      const createdAt = new Date("2026-08-31T19:00:00Z");
+      const refunded = await insertOrder(database, product, null, {
+        createdAt,
+        paymentStatus: "REFUNDED",
+        amountMinor: 2499,
+      });
+      const partial = await insertOrder(database, product, null, {
+        createdAt,
+        paymentStatus: "PARTIALLY_REFUNDED",
+        amountMinor: 1599,
+      });
+      const outside = await insertOrder(database, product, null, {
+        createdAt,
+        amountMinor: 699,
+      });
+      await insertOrder(database, product, null, {
+        createdAt,
+        amountMinor: 799,
+      });
+      await database.query(
+        `INSERT INTO order_transition_history(
+          order_id, from_status, to_status, from_payment_status, to_payment_status,
+          reason_code, correlation_id, actor_type, occurred_at
+        ) VALUES
+          ($1, 'AWAITING_PAYMENT', 'PAYMENT_CAPTURED', 'PENDING', 'CAPTURED', 'ADMIN_TEST_FIXTURE', 'finance-test', 'SYSTEM', '2026-08-31T22:00:00Z'),
+          ($1, 'PAYMENT_CAPTURED', 'FULFILLMENT_PENDING', 'CAPTURED', 'CAPTURED', 'ADMIN_TEST_FIXTURE', 'finance-test', 'SYSTEM', '2026-09-01T04:00:00Z'),
+          ($1, 'REFUND_PENDING', 'REFUNDED', 'CAPTURED', 'REFUNDED', 'ADMIN_TEST_FIXTURE', 'finance-test', 'SYSTEM', '2026-09-01T22:00:00Z'),
+          ($2, 'AWAITING_PAYMENT', 'PAYMENT_CAPTURED', 'PENDING', 'CAPTURED', 'ADMIN_TEST_FIXTURE', 'finance-test', 'SYSTEM', '2026-09-02T18:00:00Z'),
+          ($2, 'COMPLETED', 'COMPLETED', 'CAPTURED', 'PARTIALLY_REFUNDED', 'ADMIN_TEST_FIXTURE', 'finance-test', 'SYSTEM', '2026-09-02T21:59:59Z'),
+          ($3, 'AWAITING_PAYMENT', 'PAYMENT_CAPTURED', 'PENDING', 'CAPTURED', 'ADMIN_TEST_FIXTURE', 'finance-test', 'SYSTEM', '2026-08-31T21:59:59Z'),
+          ($3, 'AWAITING_PAYMENT', 'PAYMENT_CAPTURED', 'PENDING', 'CAPTURED', 'ADMIN_TEST_FIXTURE', 'finance-test', 'SYSTEM', '2026-09-01T07:00:00Z')`,
+        [refunded, partial, outside],
+      );
+      const repository = new PostgresAdminOperationsRepository(database);
+      const period = await repository.financeActivity({
+        from: "2026-09-01",
+        to: "2026-09-02",
+      });
+      expect(period.daily).toEqual([
+        {
+          date: "2026-09-01",
+          currency: "EUR",
+          capturedAmountMinor: "2499",
+          capturedOrders: 1,
+          refundedAmountMinor: "0",
+          refundedOrders: 0,
+          partiallyRefundedOrders: 0,
+        },
+        {
+          date: "2026-09-02",
+          currency: "EUR",
+          capturedAmountMinor: "1599",
+          capturedOrders: 1,
+          refundedAmountMinor: "2499",
+          refundedOrders: 1,
+          partiallyRefundedOrders: 1,
+        },
+      ]);
+      expect(period.recent).toHaveLength(4);
+      expect(period.recent[0]).toMatchObject({
+        orderId: partial,
+        kind: "PARTIALLY_REFUNDED",
+        amountMinor: null,
+        orderReference: expect.stringMatching(/^KR/u),
+      });
+      expect(period.recent[0]?.occurredAt).toEqual(
+        new Date("2026-09-02T21:59:59Z"),
+      );
+      await expect(
+        repository.financeActivity({ from: "2026-08-31", to: "2026-08-31" }),
+      ).resolves.toMatchObject({
+        daily: [
+          { date: "2026-08-31", capturedOrders: 1, capturedAmountMinor: "699" },
+        ],
+      });
+      await expect(repository.financeSummary()).resolves.toMatchObject([
+        { currency: "EUR", capturedOrders: 4, capturedAmountMinor: "5596" },
+      ]);
+    } finally {
+      await database.cleanup();
+    }
+  }, 30_000);
+
+  it("reserves 1001 for the staging owner and allocates staff IDs from 1002", async () => {
+    const database = await initDatabase();
+    try {
+      const ownerId = randomUUID();
+      await database.query(
+        `INSERT INTO admin_identities(id, provider, provider_subject, display_name, status, created_at, updated_at)
+         VALUES ($1, 'STAGING_SYNTHETIC', 'keyrano-staging-project-owner', 'Staging Project Owner', 'ACTIVE', $2, $2)`,
+        [ownerId, now],
+      );
+      const repository = new PostgresAdminStaffRepository(database);
+      const staffIds = [randomUUID(), randomUUID()];
+      const context = {
+        actorId: ownerId,
+        at: now,
+        correlationId: correlationId("corr-auto-employee-number"),
+        environment: "CI" as const,
+      };
+      for (const id of staffIds) {
+        await expect(
+          repository.create(
+            {
+              adminId: id,
+              displayName: "Synthetic Staff",
+              emailNormalized: null,
+              firstName: "Synthetic",
+              lastName: "Staff",
+              role: "SUPPORT",
+            },
+            context,
+          ),
+        ).resolves.toBe("UPDATED");
+      }
+      const summaries = await repository.findSupportActors([
+        ownerId,
+        ...staffIds,
+      ]);
+      const numbers = new Map(
+        summaries.map((staff) => [staff.adminId, staff.employeeNumber]),
+      );
+      expect([ownerId, ...staffIds].map((id) => numbers.get(id))).toEqual([
+        "1001",
+        "1002",
+        "1003",
+      ]);
+      const migration = (await loadMigrations()).find(
+        ({ version }) => version === "037",
+      );
+      if (!migration) throw new Error("Missing employee-number migration");
+      await database.query(migration.downSql);
+      expect(
+        (await repository.findSupportActors([ownerId]))[0]?.employeeNumber,
+      ).toBeNull();
+      await database.query(migration.upSql);
+      const restored = await repository.findSupportActors([
+        ownerId,
+        ...staffIds,
+      ]);
+      expect(restored.map((staff) => staff.employeeNumber).sort()).toEqual([
+        "1001",
+        "1002",
+        "1003",
+      ]);
+    } finally {
+      await database.cleanup();
+    }
+  }, 30_000);
+
   it("persists only a hashed admin session and returns active roles", async () => {
     const database = await initDatabase();
     try {
@@ -199,7 +359,6 @@ describePostgres("secure admin PostgreSQL persistence", () => {
             adminId: targetId,
             displayName: "Ada Lovelace",
             emailNormalized: "ada@example.test",
-            employeeNumber: "STAFF-002",
             firstName: "Ada",
             lastName: "Lovelace",
             role: "SUPPORT",
@@ -217,6 +376,59 @@ describePostgres("secure admin PostgreSQL persistence", () => {
           new Date(now.getTime() + 60_000),
         ],
       );
+
+      const firstStaffPage = await repository.list({
+        filters: {},
+        limit: 1,
+        searchRoles: [],
+        includeActivity: true,
+      });
+      expect(firstStaffPage).toMatchObject({
+        staff: [{ adminId: targetId }],
+        totalCount: 2,
+        metrics: {
+          total: 2,
+          active: 2,
+          additional: 0,
+          roles: { SUPPORT: 1, PROJECT_OWNER: 1 },
+        },
+        activity: [
+          { displayName: "Ada Lovelace", reasonCode: "ADMIN_STAFF_CREATED" },
+        ],
+      });
+      await expect(
+        repository.list({
+          filters: {},
+          limit: 1,
+          after: targetId,
+          searchRoles: [],
+          includeActivity: false,
+        }),
+      ).resolves.toMatchObject({
+        staff: [{ adminId: ownerId }],
+        totalCount: 2,
+        activity: [],
+      });
+      await expect(
+        repository.list({
+          filters: { search: "LovElaCe", status: "ACTIVE", role: "SUPPORT" },
+          limit: 25,
+          searchRoles: [],
+          includeActivity: false,
+        }),
+      ).resolves.toMatchObject({
+        staff: [{ adminId: targetId }],
+        totalCount: 1,
+        metrics: { total: 2 },
+      });
+      await expect(
+        repository.list({
+          filters: { search: "%_" },
+          limit: 25,
+          searchRoles: [],
+          includeActivity: false,
+        }),
+      ).resolves.toMatchObject({ staff: [], totalCount: 0 });
 
       await expect(
         repository.grantPermission(
@@ -281,6 +493,174 @@ describePostgres("secure admin PostgreSQL persistence", () => {
       );
       expect(JSON.stringify(audit.entries)).not.toMatch(
         /session_hash|cookie|authorization|TEST-[A-Z0-9-]+/iu,
+      );
+    } finally {
+      await database.cleanup();
+    }
+  }, 30_000);
+
+  it("enrolls and updates staff, then deletes only disabled accounts without removing their audit trail", async () => {
+    const database = await initDatabase();
+    try {
+      const ownerId = await insertAdmin(database, "a".repeat(64));
+      const id = randomUUID();
+      const staff = new PostgresAdminStaffRepository(database);
+      const reset = new PostgresAdminPasswordResetRepository(database);
+      const credentials = new PostgresAdminPasswordCredentialRepository(
+        database,
+      );
+      const context = {
+        actorId: ownerId,
+        at: now,
+        correlationId: correlationId("corr-admin-staff-lifecycle"),
+        environment: "STAGING" as const,
+      };
+      const original = {
+        displayName: "Synthetic Staff",
+        firstName: "Synthetic",
+        lastName: "Staff",
+        emailNormalized: "staff@example.test",
+      };
+      await expect(
+        staff.create({ ...original, adminId: id, role: "SUPPORT" }, context),
+      ).resolves.toBe("UPDATED");
+      await expect(staff.deleteDisabledProfile(id, context)).resolves.toBe(
+        "DELETE_BLOCKED",
+      );
+      await expect(staff.findDetail(id)).resolves.toMatchObject({
+        status: "ACTIVE",
+      });
+
+      const invitation = {
+        emailNormalized: original.emailNormalized,
+        expiresAt: new Date(now.getTime() + 45 * 60_000),
+        issuedAt: now,
+        resetId: randomUUID(),
+        throttleSince: new Date(now.getTime() - 5 * 60_000),
+        tokenHash: "b".repeat(64),
+      };
+      const passwordHash = await hashAdminPassword(
+        ["synthetic", "staff", "password"].join("-"),
+      );
+      await expect(reset.begin(invitation)).resolves.toEqual({
+        status: "IGNORED",
+      });
+      await expect(
+        reset.begin({ ...invitation, targetAdminId: ownerId }),
+      ).resolves.toEqual({ status: "IGNORED" });
+      await expect(
+        reset.begin({ ...invitation, targetAdminId: id }),
+      ).resolves.toMatchObject({ status: "ISSUED", adminId: id });
+      const complete = {
+        completedAt: new Date(now.getTime() + 1_000),
+        passwordHash,
+        tokenHash: invitation.tokenHash,
+      };
+      await expect(reset.complete(complete)).resolves.toEqual({ adminId: id });
+      await expect(reset.complete(complete)).resolves.toBeNull();
+      const session = {
+        adminId: id,
+        emailNormalized: original.emailNormalized,
+        passwordHash,
+        issuedAt: complete.completedAt,
+        expiresAt: invitation.expiresAt,
+        sessionHash: "e".repeat(64),
+      };
+      await expect(credentials.issueSession(session)).resolves.toBe(true);
+      await expect(
+        database.query(
+          "SELECT 1 FROM admin_password_credentials WHERE admin_id = $1",
+          [id],
+        ),
+      ).resolves.toMatchObject({ rowCount: 1 });
+
+      const later = new Date(now.getTime() + 6 * 60_000);
+      const pending = {
+        ...invitation,
+        issuedAt: later,
+        throttleSince: new Date(later.getTime() - 5 * 60_000),
+        resetId: randomUUID(),
+        tokenHash: "c".repeat(64),
+      };
+      await expect(reset.begin(pending)).resolves.toMatchObject({
+        status: "ISSUED",
+      });
+      const changed = {
+        ...original,
+        displayName: "Synthetic Example",
+        lastName: "Example",
+        emailNormalized: "changed@example.test",
+      };
+      const updated = { ...context, at: new Date(later.getTime() + 1_000) };
+      await expect(staff.updateProfile(id, changed, updated)).resolves.toBe(
+        "UPDATED",
+      );
+      await expect(staff.findDetail(id)).resolves.toMatchObject(changed);
+      await expect(
+        credentials.issueSession({ ...session, sessionHash: "f".repeat(64) }),
+      ).resolves.toBe(false);
+      await expect(
+        database.query(
+          "SELECT revoked_at FROM admin_sessions WHERE admin_id = $1",
+          [id],
+        ),
+      ).resolves.toMatchObject({ rows: [{ revoked_at: updated.at }] });
+      await expect(
+        reset.complete({
+          ...complete,
+          completedAt: updated.at,
+          tokenHash: pending.tokenHash,
+        }),
+      ).resolves.toBeNull();
+      await expect(
+        database.query(
+          "SELECT 1 FROM admin_password_credentials WHERE admin_id = $1",
+          [id],
+        ),
+      ).resolves.toMatchObject({ rowCount: 0 });
+
+      await expect(staff.setStatus(id, "DISABLED", updated)).resolves.toBe(
+        "UPDATED",
+      );
+      await expect(
+        reset.begin({
+          ...invitation,
+          emailNormalized: changed.emailNormalized,
+          targetAdminId: id,
+        }),
+      ).resolves.toEqual({ status: "IGNORED" });
+      await expect(staff.deleteDisabledProfile(id, updated)).resolves.toBe(
+        "UPDATED",
+      );
+      await expect(staff.findDetail(id)).resolves.toBeNull();
+      await expect(
+        database.query(
+          "SELECT 1 FROM admin_password_reset_requests WHERE admin_id = $1",
+          [id],
+        ),
+      ).resolves.toMatchObject({ rowCount: 0 });
+      await expect(staff.deleteDisabledProfile(ownerId, updated)).resolves.toBe(
+        "DELETE_BLOCKED",
+      );
+      const audit = await staff.listAudit({
+        filters: { entityId: id },
+        limit: 20,
+      });
+      expect(audit.entries).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            reasonCode: "ADMIN_STAFF_DELETE_DENIED",
+            outcome: "DENIED",
+          }),
+          expect.objectContaining({
+            reasonCode: "ADMIN_STAFF_DELETED",
+            outcome: "SUCCEEDED",
+          }),
+          expect.objectContaining({
+            reasonCode: "ADMIN_STAFF_PROFILE_UPDATED",
+            outcome: "SUCCEEDED",
+          }),
+        ]),
       );
     } finally {
       await database.cleanup();
@@ -488,6 +868,38 @@ describePostgres("secure admin PostgreSQL persistence", () => {
       await expect(repository.financeSummary()).resolves.toMatchObject([
         { capturedAmountMinor: "3198", capturedOrders: 2, currency: "EUR" },
       ]);
+      await expect(
+        repository.reportAggregates(
+          { from: "2026-09-02", to: "2026-09-02" },
+          [
+            "orders",
+            "customers",
+            "catalog",
+            "suppliers",
+            "promotions",
+            "support",
+            "fraud",
+            "finance",
+          ],
+          true,
+        ),
+      ).resolves.toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            kind: "orders",
+            bucket: "group",
+            label: "FULFILLMENT_PENDING",
+            count: 2,
+          }),
+          expect.objectContaining({ kind: "guest", bucket: "total", count: 1 }),
+          expect.objectContaining({
+            kind: "support",
+            bucket: "group",
+            label: "OPEN",
+            count: 1,
+          }),
+        ]),
+      );
       const controls = await repository.listOperationsControls();
       expect(controls).toEqual(
         expect.arrayContaining([
@@ -776,25 +1188,154 @@ describePostgres("secure admin PostgreSQL persistence", () => {
     }
   }, 30_000);
 
+  it("filters reporting across a Berlin DST boundary and agrees with the finance event ledger", async () => {
+    const database = await initDatabase();
+    try {
+      const product = await insertProduct(database);
+      const order = await insertOrder(database, product, null, {
+        checkoutEmail: "reporting-fixture@example.test",
+        createdAt: new Date("2026-03-28T22:59:59Z"),
+        paymentStatus: "REFUNDED",
+      });
+      const inside = new Date("2026-03-28T23:00:00Z");
+      await database.query(
+        `INSERT INTO order_transition_history(id, order_id, from_status, to_status, from_payment_status, to_payment_status, reason_code, correlation_id, actor_type, occurred_at)
+         VALUES
+          (gen_random_uuid(), $1, 'PAYMENT_PENDING', 'PAYMENT_CAPTURED', 'PENDING', 'CAPTURED', 'TEST', 'report-test', 'SYSTEM', $2),
+          (gen_random_uuid(), $1, 'PAYMENT_PENDING', 'PAYMENT_CAPTURED', 'PENDING', 'CAPTURED', 'TEST', 'report-test', 'SYSTEM', $2::timestamptz + interval '1 hour'),
+          (gen_random_uuid(), $1, 'PAYMENT_CAPTURED', 'REFUNDED', 'CAPTURED', 'REFUNDED', 'TEST', 'report-test', 'SYSTEM', '2026-03-29T22:00:00Z')`,
+        [order, inside],
+      );
+      const repository = new PostgresAdminOperationsRepository(database);
+      const range = { from: "2026-03-29", to: "2026-03-29" };
+      const reports = await repository.reportAggregates(
+        range,
+        ["orders", "catalog", "finance"],
+        true,
+      );
+      const finance = await repository.financeActivity(range);
+      expect(finance.daily).toHaveLength(1);
+      expect(reports).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            kind: "captures",
+            bucket: "day",
+            day: "2026-03-29",
+            count: finance.daily[0]?.capturedOrders,
+            amountMinor: finance.daily[0]?.capturedAmountMinor,
+            currency: "EUR",
+          }),
+          expect.objectContaining({
+            kind: "product-units",
+            bucket: "group",
+            label: "Admin Persistence Product",
+            count: 1,
+          }),
+        ]),
+      );
+      expect(reports.filter((row) => row.bucket === "total")).toHaveLength(3);
+      expect(
+        reports.some((row) => ["orders", "refunds"].includes(row.kind)),
+      ).toBe(false);
+      expect(
+        await repository.reportAggregates(range, ["customers"], true),
+      ).toEqual([]);
+      expect(
+        (await repository.reportAggregates(range, ["finance"], false)).every(
+          (row) => row.bucket === "total",
+        ),
+      ).toBe(true);
+      const areas = Object.keys(adminReportAreas) as AdminReportArea[];
+      const view = buildReportView(
+        {
+          area: "overview",
+          availableAreas: areas,
+          areas,
+          period: "custom",
+          range,
+          previous: null,
+          includeDaily: false,
+          current: reports,
+          comparison: [],
+        },
+        { money: String, count: String, label: String },
+      );
+      for (const section of view) {
+        for (const kind of new Set(section.cards.map((card) => card.kind))) {
+          expect(
+            (await repository.reportRecords(section.area, kind, range)).columns
+              .length,
+            `${section.area}/${kind}`,
+          ).toBeGreaterThan(0);
+        }
+      }
+      const payments = await repository.reportRecords(
+        "finance",
+        "captures",
+        range,
+      );
+      expect(payments.records).toEqual([
+        expect.objectContaining({
+          id: order,
+          date: "2026-03-28T23:00:00.000000Z",
+          currency: "EUR",
+          values: [expect.any(String), "CAPTURED", "2199"],
+        }),
+      ]);
+      expect(
+        (
+          await repository.reportRecords("finance", "captures", range, {
+            id: order,
+            sortValue: payments.records[0]?.date ?? "",
+          })
+        ).records,
+      ).toEqual([]);
+      expect(
+        (await repository.reportRecords("orders", "orders", range)).records,
+      ).toEqual([]);
+      const older = await repository.reportRecords("orders", "orders", {
+        from: "2026-03-28",
+        to: "2026-03-28",
+      });
+      expect(older.records[0]?.values).toContain(
+        "reporting-fixture@example.test",
+      );
+      expect(
+        (await repository.reportRecords("customers", "captures", range))
+          .records,
+      ).toEqual([]);
+    } finally {
+      await database.cleanup();
+    }
+  }, 30_000);
+
   it("uses one captured-payment-volume contract across dashboard and finance", async () => {
     const database = await initDatabase();
     try {
+      const { rows } = await database.query<{ order_at: Date }>(
+        "SELECT CURRENT_TIMESTAMP - INTERVAL '1 day' AS order_at",
+      );
+      const createdAt = rows[0]?.order_at;
+      if (!createdAt) throw new Error("Missing database timestamp");
       const customerId = randomUUID();
       const productId = await insertProduct(database);
       await database.query(
         `INSERT INTO keycore_customers(id, email_normalized, email_verification_state, record_version, created_at, updated_at) VALUES ($1, 'finance-customer@example.test', 'VERIFIED', 1, $2, $2)`,
-        [customerId, now],
+        [customerId, createdAt],
       );
       await insertOrder(database, productId, customerId, {
         amountMinor: 2199,
+        createdAt,
         paymentStatus: "CAPTURED",
       });
       await insertOrder(database, productId, customerId, {
         amountMinor: 3000,
+        createdAt,
         paymentStatus: "REFUNDED",
       });
       await insertOrder(database, productId, customerId, {
         amountMinor: 1500,
+        createdAt,
         paymentStatus: "PARTIALLY_REFUNDED",
       });
       const failedProductId = await insertProduct(
@@ -803,6 +1344,7 @@ describePostgres("secure admin PostgreSQL persistence", () => {
       );
       await insertOrder(database, failedProductId, customerId, {
         amountMinor: 9999,
+        createdAt,
         paymentStatus: "FAILED",
       });
 
@@ -856,7 +1398,6 @@ describePostgres("secure admin PostgreSQL persistence", () => {
             adminId: targetId,
             displayName: "Grace Hopper",
             emailNormalized: "grace@example.test",
-            employeeNumber: "STAFF-003",
             firstName: "Grace",
             lastName: "Hopper",
             role: "SUPPORT",
@@ -868,11 +1409,10 @@ describePostgres("secure admin PostgreSQL persistence", () => {
         repository.create(
           {
             adminId: randomUUID(),
-            displayName: "Duplicate Number",
-            emailNormalized: null,
-            employeeNumber: "STAFF-003",
+            displayName: "Duplicate Email",
+            emailNormalized: "grace@example.test",
             firstName: "Duplicate",
-            lastName: "Number",
+            lastName: "Email",
             role: "SUPPORT",
           },
           context,
@@ -952,11 +1492,13 @@ const insertOrder = async (
   options: {
     readonly amountMinor?: number;
     readonly checkoutEmail?: string;
+    readonly createdAt?: Date;
     readonly paymentStatus?:
       "CAPTURED" | "FAILED" | "REFUNDED" | "PARTIALLY_REFUNDED";
   } = {},
 ): Promise<string> => {
   const amountMinor = options.amountMinor ?? 2199;
+  const createdAt = options.createdAt ?? now;
   const paymentStatus = options.paymentStatus ?? "CAPTURED";
   const refunded = paymentStatus === "REFUNDED";
   const priceLockId = randomUUID();
@@ -970,8 +1512,8 @@ const insertOrder = async (
       `source-${priceLockId}`,
       `lock-${priceLockId}`,
       `lock-fingerprint-${priceLockId}`,
-      now,
-      new Date(now.getTime() + 60_000),
+      createdAt,
+      new Date(createdAt.getTime() + 60_000),
     ],
   );
   const id = randomUUID();
@@ -997,7 +1539,7 @@ const insertOrder = async (
           : "NOT_REQUESTED",
       `order-${id}`,
       `order-fingerprint-${id}`,
-      now,
+      createdAt,
     ],
   );
   return id;

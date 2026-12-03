@@ -17,6 +17,7 @@ import {
   adminAuditOutcomeLabels,
   adminCapabilityLabel,
   adminCapabilityLabels,
+  adminFraudReasonLabels,
   adminProductLifecycleLabel,
   adminProductPlatformLabel,
   adminProductTypeLabel,
@@ -30,6 +31,39 @@ import {
 } from "./admin-presentation.js";
 
 describe("German Admin presentation labels", () => {
+  it("only groups explicitly approved fraud signals, without disclosing rules or duplicates", () => {
+    expect(
+      adminFraudReasonLabels([
+        "PAYMENT_NOT_CONFIRMED",
+        "CUSTOMER_UNVERIFIED",
+        "INVALID_ORDER_AMOUNT",
+        "ORDER_STATE_INVALID",
+        "MANUAL_REVIEW_POLICY_MATCH",
+        "VELOCITY_ORDER_COUNT_REVIEW",
+        "VELOCITY_AMOUNT_DENY",
+        "VELOCITY_TIMESTAMP_ANOMALY",
+        "RISK_RULE_EXCEPTION",
+        "RISK_POLICY_ALLOW",
+        "KEY_RETRIEVAL_DENIED",
+        "__proto__",
+      ]),
+    ).toEqual([
+      "Zahlungsprüfung",
+      "Kontoprüfung",
+      "Bestellprüfung",
+      "Manuelle Prüfung erforderlich",
+      "Bestellmuster",
+      "Prüfdaten nicht verlässlich verfügbar",
+    ]);
+    expect(
+      adminFraudReasonLabels([
+        "RISK_POLICY_ALLOW",
+        "FRAUD_UNKNOWN",
+        "constructor",
+      ]),
+    ).toEqual([]);
+  });
+
   it("covers every authoritative role and capability without changing identifiers", () => {
     expect(Object.keys(adminRoleLabels).sort()).toEqual([...adminRoles].sort());
     expect(Object.keys(adminCapabilityLabels).sort()).toEqual(

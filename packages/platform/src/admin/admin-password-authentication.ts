@@ -33,10 +33,12 @@ export interface AdminPasswordCredentialRepository {
   ): Promise<StoredAdminPasswordCredential | null>;
   issueSession(input: {
     readonly adminId: string;
+    readonly emailNormalized: string;
     readonly expiresAt: Date;
     readonly issuedAt: Date;
+    readonly passwordHash: string;
     readonly sessionHash: string;
-  }): Promise<void>;
+  }): Promise<boolean>;
 }
 
 export interface AdminPasswordLoginResult {
@@ -82,7 +84,7 @@ export class AdminPasswordAuthenticationService implements AdminPasswordLoginPor
       passwordValid;
     const at = this.now();
 
-    if (!authenticated || !credential) {
+    if (!authenticated || !credential || !emailNormalized) {
       await this.auditLogin(
         credential?.adminId ?? "anonymous",
         requestCorrelationId,
@@ -93,19 +95,23 @@ export class AdminPasswordAuthenticationService implements AdminPasswordLoginPor
     }
 
     const rawSession = randomBytes(32).toString("base64url");
-    await this.credentials.issueSession({
+    const issued = await this.credentials.issueSession({
       adminId: credential.adminId,
+      emailNormalized,
       expiresAt: new Date(at.getTime() + sessionLifetimeMs),
       issuedAt: at,
+      passwordHash: credential.passwordHash,
       sessionHash: hashAdminSession(rawSession, this.sessionHashSecret),
     });
     await this.auditLogin(
       credential.adminId,
       requestCorrelationId,
-      "SUCCEEDED",
+      issued ? "SUCCEEDED" : "DENIED",
       at,
     );
-    return { authenticated: true, rawSession };
+    return issued
+      ? { authenticated: true, rawSession }
+      : { authenticated: false };
   }
 
   private async auditLogin(

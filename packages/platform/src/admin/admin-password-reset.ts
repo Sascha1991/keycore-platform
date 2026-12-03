@@ -23,6 +23,7 @@ export interface AdminPasswordResetRepository {
     readonly resetId: string;
     readonly throttleSince: Date;
     readonly tokenHash: string;
+    readonly targetAdminId?: string;
   }): Promise<
     | {
         readonly status: "ISSUED";
@@ -43,10 +44,18 @@ export interface AdminPasswordResetDeliveryPort {
     readonly emailNormalized: string;
     readonly expiresAt: Date;
     readonly rawToken: string;
+    readonly invitation?: boolean;
   }): Promise<{ readonly status: "ACCEPTED" | "FAILED" }>;
 }
 
 export interface AdminPasswordResetPort {
+  requestForStaff(
+    actorId: string,
+    adminId: string,
+    email: string,
+    correlationId: CorrelationId,
+    invitation: boolean,
+  ): Promise<"ACCEPTED" | "FAILED" | "UNAVAILABLE">;
   request(
     email: string,
     correlationId: CorrelationId,
@@ -78,17 +87,46 @@ export class AdminPasswordResetService implements AdminPasswordResetPort {
     email: string,
     correlationId: CorrelationId,
   ): Promise<{ readonly accepted: true }> {
+    await this.sendLink(email, correlationId);
+    return { accepted: true };
+  }
+
+  public async requestForStaff(
+    actorId: string,
+    adminId: string,
+    email: string,
+    correlationId: CorrelationId,
+    invitation: boolean,
+  ): Promise<"ACCEPTED" | "FAILED" | "UNAVAILABLE"> {
+    if (this.environment !== "STAGING") return "UNAVAILABLE";
+    return this.sendLink(email, correlationId, {
+      actorId,
+      adminId,
+      invitation,
+    });
+  }
+
+  private async sendLink(
+    email: string,
+    correlationId: CorrelationId,
+    staff?: {
+      readonly actorId: string;
+      readonly adminId: string;
+      readonly invitation: boolean;
+    },
+  ): Promise<"ACCEPTED" | "FAILED" | "UNAVAILABLE"> {
     const issuedAt = this.now();
     const emailNormalized = normalizeAdminEmail(email);
     if (!emailNormalized) {
       await this.auditReset(
-        "anonymous",
+        staff?.actorId ?? "anonymous",
         correlationId,
         "DENIED",
         "ADMIN_PASSWORD_RESET_REQUESTED",
         issuedAt,
+        staff?.adminId,
       );
-      return { accepted: true };
+      return "UNAVAILABLE";
     }
 
     const rawToken = randomBytes(32).toString("base64url");
@@ -104,33 +142,37 @@ export class AdminPasswordResetService implements AdminPasswordResetPort {
         issuedAt.getTime() - adminPasswordResetThrottleMs,
       ),
       tokenHash: hashAdminPasswordResetToken(rawToken),
+      ...(staff ? { targetAdminId: staff.adminId } : {}),
     });
     if (result.status !== "ISSUED") {
       await this.auditReset(
-        "anonymous",
+        staff?.actorId ?? "anonymous",
         correlationId,
         "DENIED",
         "ADMIN_PASSWORD_RESET_REQUESTED",
         issuedAt,
+        staff?.adminId,
       );
-      return { accepted: true };
+      return "UNAVAILABLE";
     }
 
     const delivered = await this.delivery.sendPasswordReset({
       emailNormalized: result.emailNormalized,
       expiresAt,
       rawToken,
+      ...(staff?.invitation ? { invitation: true } : {}),
     });
     await this.auditReset(
-      result.adminId,
+      staff?.actorId ?? result.adminId,
       correlationId,
       delivered.status === "ACCEPTED" ? "SUCCEEDED" : "FAILED",
       delivered.status === "ACCEPTED"
         ? "ADMIN_PASSWORD_RESET_REQUESTED"
         : "ADMIN_PASSWORD_RESET_DELIVERY_FAILED",
       issuedAt,
+      staff?.adminId,
     );
-    return { accepted: true };
+    return delivered.status;
   }
 
   public async reset(
@@ -208,12 +250,15 @@ export class AdminPasswordResetService implements AdminPasswordResetPort {
     outcome: AuditEvent["outcome"],
     reasonCode: string,
     timestampUtc: Date,
+    staffTarget?: string,
   ): Promise<void> {
     await this.audit.append(
       validateAuditEvent({
         actor: { id: actorId, type: "ADMIN" },
         correlationId,
-        entity: { id: "admin-portal", type: "ADMIN_PORTAL" },
+        entity: staffTarget
+          ? { id: staffTarget, type: "ADMIN_IDENTITY" }
+          : { id: "admin-portal", type: "ADMIN_PORTAL" },
         environment: this.environment,
         eventType: "AUTH_SECURITY_EVENT",
         metadata: { authenticationMethod: "PASSWORD_RESET" },

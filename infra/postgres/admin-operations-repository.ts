@@ -3,6 +3,13 @@ import type {
   AdminCustomerRepositoryListInput,
   AdminCustomerSort,
   AdminFinanceCurrencySummary,
+  AdminFinanceActivity,
+  AdminFinanceDateRange,
+  AdminFinanceDailySummary,
+  AdminFinanceEvent,
+  AdminFraudReviewDay,
+  AdminFraudReviewHistoryEntry,
+  AdminFraudReviewMetrics,
   AdminFraudReviewSummary,
   AdminOperationsControlSummary,
   AdminOperationsPage,
@@ -11,13 +18,43 @@ import type {
   AdminProductRepositoryListInput,
   AdminProductSort,
   AdminRepositoryListInput,
+  AdminReportArea,
+  AdminReadCursor,
   AdminSupplierDetail,
   AdminSupplierRepositoryListInput,
   AdminSupplierSort,
   AdminSupportCaseSummary,
 } from "../../packages/platform/src/contracts.js";
 import { adminCapturedPaymentVolumeStates } from "../../packages/platform/src/contracts.js";
+import {
+  firstPaymentTransition,
+  loadAdminReportAggregates,
+  loadAdminReportRecords,
+} from "./admin-report-queries.js";
 import type { Queryable } from "./client.js";
+
+interface FraudReviewRow {
+  readonly id: string;
+  readonly order_id: string;
+  readonly order_reference: string;
+  readonly status: string;
+  readonly reason_codes: string[];
+  readonly opened_at: Date;
+  readonly resolved_at: Date | null;
+}
+
+const fraudReviewColumns =
+  "review.id::text, review.order_id::text, orders.operator_reference AS order_reference, review.status, review.reason_codes, review.opened_at, review.resolved_at";
+
+const mapFraudReview = (row: FraudReviewRow): AdminFraudReviewSummary => ({
+  openedAt: row.opened_at,
+  orderId: row.order_id,
+  orderReference: row.order_reference,
+  reasonCodes: row.reason_codes,
+  resolvedAt: row.resolved_at,
+  reviewId: row.id,
+  status: row.status,
+});
 
 export class PostgresAdminOperationsRepository implements AdminOperationsRepository {
   public constructor(private readonly database: Queryable) {}
@@ -815,7 +852,7 @@ export class PostgresAdminOperationsRepository implements AdminOperationsReposit
     };
     if (input.search)
       predicates.push(
-        `(support.id::text = ${parameter(input.search)} OR support.order_id::text = ${parameter(input.search)} OR customer.email_normalized ILIKE ${parameter(like(input.search))} ESCAPE '\\')`,
+        `(${/^[0-9a-f]{8}-[0-9a-f]{4}$/iu.test(input.search) ? `left(support.id::text, 13) = ${parameter(input.search.toLowerCase())}` : `support.id::text = ${parameter(input.search)}`} OR support.order_id::text = ${parameter(input.search)} OR customer.email_normalized ILIKE ${parameter(like(input.search))} ESCAPE '\\')`,
       );
     if (input.status)
       predicates.push(`support.status = ${parameter(input.status)}`);
@@ -859,6 +896,50 @@ export class PostgresAdminOperationsRepository implements AdminOperationsReposit
     );
   }
 
+  public async fraudReviewMetrics(): Promise<AdminFraudReviewMetrics> {
+    const result = await this.database.query<{
+      readonly total: string;
+      readonly open_count: string;
+      readonly approved: string;
+      readonly rejected: string;
+      readonly cancelled: string;
+      readonly oldest_open_at: Date | null;
+      readonly decision_sample_size: string;
+      readonly average_decision_seconds: string | null;
+    }>(`
+      SELECT count(*)::text AS total,
+        (count(*) FILTER (WHERE status = 'OPEN'))::text AS open_count,
+        (count(*) FILTER (WHERE status = 'APPROVED'))::text AS approved,
+        (count(*) FILTER (WHERE status = 'REJECTED'))::text AS rejected,
+        (count(*) FILTER (WHERE status = 'CANCELLED'))::text AS cancelled,
+        min(opened_at) FILTER (WHERE status = 'OPEN') AS oldest_open_at,
+        count(decision_seconds)::text AS decision_sample_size,
+        avg(decision_seconds)::text AS average_decision_seconds
+      FROM (
+        SELECT status, opened_at,
+          CASE WHEN status IN ('APPROVED', 'REJECTED') AND resolved_at >= opened_at
+            THEN extract(epoch FROM resolved_at - opened_at)
+          END AS decision_seconds
+        FROM fraud_manual_review_cases
+      ) reviews
+    `);
+    const row = result.rows[0];
+    if (!row) throw new Error("Missing fraud review aggregates");
+    return {
+      total: Number(row.total),
+      open: Number(row.open_count),
+      approved: Number(row.approved),
+      rejected: Number(row.rejected),
+      cancelled: Number(row.cancelled),
+      oldestOpenAt: row.oldest_open_at,
+      decisionSampleSize: Number(row.decision_sample_size),
+      averageDecisionSeconds:
+        row.average_decision_seconds === null
+          ? null
+          : Number(row.average_decision_seconds),
+    };
+  }
+
   public async listFraudReviews(
     input: AdminRepositoryListInput,
   ): Promise<AdminOperationsPage<AdminFraudReviewSummary>> {
@@ -868,46 +949,121 @@ export class PostgresAdminOperationsRepository implements AdminOperationsReposit
       values.push(value);
       return `$${values.length}`;
     };
-    if (input.search)
+    if (input.search) {
+      const search = parameter(input.search);
       predicates.push(
-        `(review.id::text = ${parameter(input.search)} OR review.order_id::text = ${parameter(input.search)})`,
+        `(review.id::text = lower(${search}) OR review.order_id::text = lower(${search}) OR orders.operator_reference = upper(${search}))`,
       );
+    }
     if (input.status)
       predicates.push(`review.status = ${parameter(input.status)}`);
     if (input.after)
       predicates.push(
         `(review.opened_at, review.id) < (${parameter(input.after.sortValue)}::timestamptz, ${parameter(input.after.id)}::uuid)`,
       );
-    const result = await this.database.query<{
-      readonly id: string;
-      readonly order_id: string;
-      readonly status: string;
-      readonly reason_codes: string[];
-      readonly opened_at: Date;
-      readonly resolved_at: Date | null;
-    }>(
+    const result = await this.database.query<FraudReviewRow>(
       `
-      SELECT review.id::text, review.order_id::text, review.status, review.reason_codes, review.opened_at, review.resolved_at
+      SELECT ${fraudReviewColumns}
       FROM fraud_manual_review_cases review
+      JOIN keycore_orders orders ON orders.id = review.order_id
       ${where(predicates)}
       ORDER BY review.opened_at DESC, review.id DESC
       LIMIT ${parameter(input.limit + 1)}
     `,
       values,
     );
-    return page(
-      input.limit,
-      result.rows,
-      (row) => ({
-        openedAt: row.opened_at,
-        orderId: row.order_id,
-        reasonCodes: row.reason_codes,
-        resolvedAt: row.resolved_at,
-        reviewId: row.id,
-        status: row.status,
-      }),
-      (row) => ({ id: row.id, sortValue: row.opened_at.toISOString() }),
+    return page(input.limit, result.rows, mapFraudReview, (row) => ({
+      id: row.id,
+      sortValue: row.opened_at.toISOString(),
+    }));
+  }
+
+  public async fraudReviewTrend(
+    asOf: Date,
+  ): Promise<readonly AdminFraudReviewDay[]> {
+    const { rows } = await this.database.query<{
+      readonly day: string;
+      readonly opened: string;
+      readonly approved: string;
+      readonly rejected: string;
+    }>(
+      `
+      WITH bounds AS (
+        SELECT $1::timestamptz AS as_of,
+          ($1::timestamptz AT TIME ZONE 'Europe/Berlin')::date - 13 AS first_day
+      ), events AS (
+        SELECT (review.opened_at AT TIME ZONE 'Europe/Berlin')::date AS day,
+          'OPENED' AS kind
+        FROM fraud_manual_review_cases review CROSS JOIN bounds
+        WHERE review.opened_at >= (first_day::timestamp AT TIME ZONE 'Europe/Berlin')
+          AND review.opened_at <= as_of
+        UNION ALL
+        SELECT (review.resolved_at AT TIME ZONE 'Europe/Berlin')::date, review.status
+        FROM fraud_manual_review_cases review CROSS JOIN bounds
+        WHERE review.status IN ('APPROVED', 'REJECTED')
+          AND review.resolved_at >= review.opened_at
+          AND review.resolved_at >= (first_day::timestamp AT TIME ZONE 'Europe/Berlin')
+          AND review.resolved_at <= as_of
+      )
+      SELECT to_char(first_day + day_offset, 'YYYY-MM-DD') AS day,
+        (count(*) FILTER (WHERE events.kind = 'OPENED'))::text AS opened,
+        (count(*) FILTER (WHERE events.kind = 'APPROVED'))::text AS approved,
+        (count(*) FILTER (WHERE events.kind = 'REJECTED'))::text AS rejected
+      FROM bounds
+      CROSS JOIN generate_series(0, 13) AS days(day_offset)
+      LEFT JOIN events ON events.day = first_day + day_offset
+      GROUP BY first_day, day_offset
+      ORDER BY day_offset
+    `,
+      [asOf],
     );
+    return rows.map((row) => ({
+      date: row.day,
+      opened: Number(row.opened),
+      approved: Number(row.approved),
+      rejected: Number(row.rejected),
+    }));
+  }
+
+  public async findFraudReview(
+    reviewId: string,
+  ): Promise<AdminFraudReviewSummary | null> {
+    const { rows } = await this.database.query<FraudReviewRow>(
+      `SELECT ${fraudReviewColumns}
+       FROM fraud_manual_review_cases review
+       JOIN keycore_orders orders ON orders.id = review.order_id
+       WHERE review.id = $1::uuid`,
+      [reviewId],
+    );
+    return rows[0] ? mapFraudReview(rows[0]) : null;
+  }
+
+  public async listFraudReviewHistory(
+    orderId: string,
+    reviewId: string,
+  ): Promise<readonly AdminFraudReviewHistoryEntry[]> {
+    const { rows } = await this.database.query<{
+      readonly id: string;
+      readonly status: string;
+      readonly resolved_at: Date;
+    }>(
+      `
+      SELECT id::text, status, resolved_at
+      FROM fraud_manual_review_cases
+      WHERE order_id = $1::uuid
+        AND id <> $2::uuid
+        AND status IN ('APPROVED', 'REJECTED', 'CANCELLED')
+        AND resolved_at >= opened_at
+      ORDER BY resolved_at DESC, id DESC
+      LIMIT 10
+    `,
+      [orderId, reviewId],
+    );
+    return rows.map((row) => ({
+      reviewId: row.id,
+      status: row.status,
+      resolvedAt: row.resolved_at,
+    }));
   }
 
   public async listOperationsControls(): Promise<
@@ -961,6 +1117,77 @@ export class PostgresAdminOperationsRepository implements AdminOperationsReposit
       refundedAmountMinor: row.refunded_amount_minor,
       refundedOrders: Number(row.refunded_orders),
     }));
+  }
+
+  public async financeActivity(
+    range: AdminFinanceDateRange,
+  ): Promise<AdminFinanceActivity> {
+    const result = await this.database.query<{
+      readonly daily: readonly AdminFinanceDailySummary[];
+      readonly recent: readonly (Omit<AdminFinanceEvent, "occurredAt"> & {
+        readonly occurredAt: string;
+      })[];
+    }>(
+      `
+      WITH events AS MATERIALIZED (
+        SELECT h.id AS event_id, h.occurred_at, h.to_payment_status AS kind,
+          (h.occurred_at AT TIME ZONE 'Europe/Berlin')::date AS event_day,
+          o.id::text AS order_id, o.operator_reference, o.currency,
+          CASE WHEN h.to_payment_status <> 'PARTIALLY_REFUNDED'
+            THEN o.customer_amount_minor
+          END AS amount_minor
+        FROM order_transition_history h
+        JOIN keycore_orders o ON o.id = h.order_id
+        WHERE h.occurred_at >= ($1::date::timestamp AT TIME ZONE 'Europe/Berlin')
+          AND h.occurred_at < (($2::date + 1)::timestamp AT TIME ZONE 'Europe/Berlin')
+          AND h.to_payment_status = ANY($3::text[])
+          AND ${firstPaymentTransition}
+      ), daily AS (
+        SELECT to_char(event_day, 'YYYY-MM-DD') AS date, currency,
+          coalesce(sum(amount_minor) FILTER (WHERE kind = 'CAPTURED'), 0)::text AS "capturedAmountMinor",
+          count(*) FILTER (WHERE kind = 'CAPTURED')::int AS "capturedOrders",
+          coalesce(sum(amount_minor) FILTER (WHERE kind = 'REFUNDED'), 0)::text AS "refundedAmountMinor",
+          count(*) FILTER (WHERE kind = 'REFUNDED')::int AS "refundedOrders",
+          count(*) FILTER (WHERE kind = 'PARTIALLY_REFUNDED')::int AS "partiallyRefundedOrders"
+        FROM events GROUP BY event_day, currency
+      ), recent AS (
+        SELECT order_id AS "orderId", operator_reference AS "orderReference",
+          kind, currency, occurred_at AS "occurredAt", amount_minor::text AS "amountMinor",
+          event_id
+        FROM events ORDER BY occurred_at DESC, event_id DESC LIMIT 12
+      )
+      SELECT
+        coalesce((SELECT jsonb_agg(to_jsonb(daily) ORDER BY date, currency) FROM daily), '[]'::jsonb) AS daily,
+        coalesce((SELECT jsonb_agg(to_jsonb(recent) - 'event_id' ORDER BY "occurredAt" DESC, event_id DESC) FROM recent), '[]'::jsonb) AS recent
+      `,
+      [range.from, range.to, adminCapturedPaymentVolumeStates],
+    );
+    const row = result.rows[0];
+    if (!row) throw new Error("Missing finance activity aggregates");
+    return {
+      daily: row.daily,
+      recent: row.recent.map((event) => ({
+        ...event,
+        occurredAt: new Date(event.occurredAt),
+      })),
+    };
+  }
+
+  public reportAggregates(
+    range: AdminFinanceDateRange,
+    areas: readonly AdminReportArea[],
+    detail: boolean,
+  ) {
+    return loadAdminReportAggregates(this.database, range, areas, detail);
+  }
+
+  public reportRecords(
+    area: AdminReportArea,
+    kind: string,
+    range: AdminFinanceDateRange,
+    after?: AdminReadCursor,
+  ) {
+    return loadAdminReportRecords(this.database, area, kind, range, after);
   }
 }
 

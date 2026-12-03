@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import {
   AdminAuthenticationService,
@@ -12,6 +12,8 @@ import {
   hashAdminSession,
   orderId,
   type AdminOrderReadRepository,
+  type AdminFinanceCurrencySummary,
+  type AdminFinanceActivity,
   type AdminPasswordLoginPort,
   type AdminPasswordResetPort,
   type AdminOperationsRepository,
@@ -25,6 +27,7 @@ import {
   type AuditEventPort,
 } from "../../packages/platform/src/contracts.js";
 import { AdminHttpController, type AdminHttpRequest } from "./admin-http.js";
+import type { StagingFraudDecisionPort } from "./staging-fraud-decisions.js";
 import type { StagingDelayedFulfillmentPort } from "../storefront/staging-delayed-fulfillment.js";
 
 const hmacMaterial = [
@@ -39,6 +42,8 @@ const origin = "https://admin.staging.keyrano.de";
 const adminId = "a1000000-0000-4000-8000-000000000001";
 const staffAdminId = "a1000000-0000-4000-8000-000000000002";
 const targetOrderId = orderId("20000000-0000-4000-8000-000000000001");
+const fraudReviewId = "20000000-0000-4000-8000-000000000008";
+const earlierFraudReviewId = "20000000-0000-4000-8000-000000000009";
 
 describe("AdminHttpController", () => {
   it("does not accept a customer or missing admin session", async () => {
@@ -574,7 +579,9 @@ describe("AdminHttpController", () => {
     const response = await fixture().handle(authenticated("GET", "/admin/"));
 
     expect(response.statusCode).toBe(200);
-    expect(response.body).toContain("/admin/assets/admin.css?v=1.1.13");
+    expect(response.body).toMatch(
+      /\/admin\/assets\/admin\.css\?v=\d+\.\d+\.\d+"/u,
+    );
     expect(response.body).toContain('class="admin-shell"');
     expect(response.body).toContain('class="admin-toolbar"');
     expect(response.body).toContain('id="icon-home"');
@@ -591,6 +598,722 @@ describe("AdminHttpController", () => {
     expect(response.body).toContain('class="environment-badge">STAGING');
     expect(response.body).not.toMatch(/>\s*(BE|AU|IB|FG)\s*</u);
     expect(response.body).not.toMatch(/onclick=|alert\(/u);
+  });
+
+  it("keeps the fraud workspace usable with no reviews and a selected filter", async () => {
+    const request = authenticated("GET", "/admin/fraud");
+    request.query.set("search", targetOrderId);
+    request.query.set("status", "OPEN");
+    const response = await fixture({ emptyFraud: true }).handle(request);
+    expect(response.statusCode).toBe(200);
+    expect(response.body).toContain('class="metric-grid fraud-metrics"');
+    expect(response.body).toContain('<use href="#icon-check">');
+    expect(response.body).toContain('<option value="OPEN" selected>');
+    expect(response.body).toContain(
+      'aria-controls="list-filter" aria-expanded="true"',
+    );
+    expect(response.body).toContain('<th scope="col">Bestellung</th>');
+    expect(response.body).toContain("Keine passenden Prüfungen");
+    expect(response.body).toContain(
+      `href="/admin/fraud?search=${targetOrderId}&amp;status=OPEN&amp;panel=closed" aria-current="true"`,
+    );
+    expect(response.body).toContain(
+      "<strong>9</strong><small>Gesamtbestand</small>",
+    );
+    expect(response.body).not.toContain("Prüfregeln");
+    expect(response.body).toContain("Prüfstatistik");
+    expect(response.body).toContain("<dt>Storniert</dt><dd>1</dd>");
+    expect(response.body).toContain(
+      "<dt>Ø Entscheidungszeit</dt><dd>24 Min.</dd>",
+    );
+    expect(response.body).toContain(
+      "<dt>Ausgewertete Freigaben und Ablehnungen</dt><dd>5</dd>",
+    );
+    expect(response.body).toContain("Ältester offener Fall seit");
+    expect(response.body).toContain("Prüfverlauf");
+    expect(response.body).toContain("01.09.2026 bis 02.09.2026");
+    expect(response.body).toContain("Berliner Zeit · heute bis jetzt");
+    expect(response.body).toContain(
+      'datetime="2026-09-02">02.09.2026</time></th><td>0</td><td>1</td><td>0</td>',
+    );
+  });
+
+  it("shows truthful fraud statistics with no history and keeps them role-scoped", async () => {
+    const request = authenticated("GET", "/admin/fraud");
+    const empty = await fixture({
+      emptyFraud: true,
+      noFraudHistory: true,
+    }).handle(request);
+    expect(empty.statusCode).toBe(200);
+    expect(empty.body).toContain(
+      "Aktuell liegen keine manuellen Prüfungen vor.",
+    );
+    expect(empty.body).toContain("<dt>Offen</dt><dd>0</dd>");
+    expect(empty.body).toContain("Keine offenen Prüfungen");
+    expect(empty.body).toContain("Keine auswertbaren Entscheidungen");
+    expect(empty.body).toContain(
+      "Keine neuen Prüfungen, Freigaben oder Ablehnungen im Zeitraum.",
+    );
+    const denied = await fixture({ role: "SUPPORT" }).handle(request);
+    expect(denied.statusCode).toBe(403);
+    expect(denied.body).not.toContain("Prüfstatistik");
+    expect(denied.body).not.toContain("Prüfverlauf");
+  });
+
+  it("shows the shared open fraud count on the dashboard only to authorized roles", async () => {
+    const request = authenticated("GET", "/admin/");
+    const controller = fixture();
+    const dashboard = await controller.handle(request);
+    expect(dashboard.statusCode).toBe(200);
+    expect(dashboard.body).toContain(
+      "<strong>Offene Betrugsprüfungen</strong><small>3 offene Prüffälle</small>",
+    );
+    expect(dashboard.body).toContain(
+      'href="/admin/fraud?status=OPEN&amp;panel=closed"',
+    );
+    expect(dashboard.body).toContain(
+      "<span>Aufmerksamkeit</span><strong>0</strong>",
+    );
+    const queue = await controller.handle(authenticated("GET", "/admin/fraud"));
+    expect(queue.body).toContain(
+      "<strong>3</strong><small>Gesamtbestand</small>",
+    );
+    for (const restricted of [
+      fixture({ role: "SUPPORT" }),
+      fixture({ role: "FINANCE" }),
+      fixture({ noFraudHistory: true }),
+    ]) {
+      const response = await restricted.handle(request);
+      expect(response.statusCode).toBe(200);
+      expect(response.body).not.toContain("Offene Betrugsprüfungen");
+      expect(response.body).not.toContain("/admin/fraud?status=OPEN");
+      expect(response.body).toContain("Kein aktueller Handlungsbedarf");
+    }
+  });
+
+  it("opens a fraud case without exposing raw reasons or unauthorized order links", async () => {
+    const path = `/admin/fraud/${fraudReviewId}`;
+    const orderLink = `href="/admin/orders/${targetOrderId}"`;
+    const owner = fixture();
+    const queue = await owner.handle(authenticated("GET", "/admin/fraud"));
+    expect(queue.body).toContain(`href="${path}"`);
+    expect(queue.body).toContain(`${orderLink}>KR0000001</a>`);
+    expect(queue.body).not.toContain(`${orderLink}>${targetOrderId}</a>`);
+    expect(queue.body).toContain(
+      "Manuelle Prüfung erforderlich, Zahlungsprüfung, Bestellmuster",
+    );
+    expect(queue.body).not.toContain("VELOCITY_ORDER_COUNT_REVIEW");
+    const detail = await owner.handle(authenticated("GET", path));
+    expect(detail.statusCode).toBe(200);
+    expect(detail.body).toContain("Betrugsprüfung im Detail");
+    expect(detail.body).toContain("Noch nicht abgeschlossen");
+    expect(detail.body).toContain("Manuelle Prüfung erforderlich");
+    expect(detail.body).toContain(
+      "<li>Zahlungsprüfung</li><li>Bestellmuster</li>",
+    );
+    expect(detail.body).toContain("Zurück zu den Prüfungen");
+    expect(detail.body).toContain("Weitere abgeschlossene Prüfungen");
+    expect(detail.body).toContain(
+      "keine weiteren abgeschlossenen Prüfungen verfügbar",
+    );
+    expect(detail.body).toContain(orderLink);
+    expect(detail.body).toContain("KR0000001");
+    expect(detail.body).toContain("<dt>Produkt</dt><dd>Arena Eleven</dd>");
+    expect(detail.body).toContain("<dt>Menge</dt><dd>1</dd>");
+    expect(detail.body).toContain("21,99 EUR");
+    expect(detail.body).toContain("<dt>Zahlung</dt><dd>Erfasst</dd>");
+    expect(detail.body).toContain("customer@example.test");
+    expect(detail.body).not.toContain("safe-external-reference");
+    expect(detail.body).not.toContain("INTERNAL_TEST_SIGNAL");
+    expect(detail.body).not.toContain("VELOCITY_ORDER_COUNT_REVIEW");
+    expect(detail.body).not.toContain("VELOCITY_AMOUNT_REVIEW");
+    const auditor = fixture({ role: "SECURITY_AUDITOR" });
+    const auditDetail = await auditor.handle(authenticated("GET", path));
+    expect(auditDetail.statusCode).toBe(200);
+    expect(auditDetail.body).toContain(
+      "<dt>Bestellnummer</dt><dd>KR0000001</dd>",
+    );
+    expect(auditDetail.body).not.toContain(orderLink);
+    expect(auditDetail.body).not.toContain("customer@example.test");
+    expect(auditDetail.body).not.toContain("Arena Eleven");
+    expect(auditDetail.body).not.toContain("21,99 EUR");
+    expect(
+      (await auditor.handle(authenticated("GET", "/admin/fraud"))).body,
+    ).not.toContain(orderLink);
+    await expect(
+      fixture({ role: "SUPPORT" }).handle(authenticated("GET", path)),
+    ).resolves.toMatchObject({ statusCode: 403 });
+    await expect(
+      owner.handle(authenticated("GET", `/admin/fraud/${targetOrderId}`)),
+    ).resolves.toMatchObject({ statusCode: 404 });
+    const missingOrder = await fixture({ fraudOrderMissing: true }).handle(
+      authenticated("GET", path),
+    );
+    expect(missingOrder.statusCode).toBe(200);
+    expect(missingOrder.body).toContain("Bestelldaten sind nicht verfügbar.");
+    expect(missingOrder.body).not.toContain(orderLink);
+    const hiddenReasons = fixture({ fraudReasons: ["INTERNAL_TEST_SIGNAL"] });
+    for (const route of ["/admin/fraud", path]) {
+      const noReasons = await hiddenReasons.handle(authenticated("GET", route));
+      expect(noReasons.body).toContain("Keine anzeigbaren Prüfgründe");
+      expect(noReasons.body).not.toContain("INTERNAL_TEST_SIGNAL");
+    }
+  });
+
+  it("requires a capable session, exact origin, path-bound CSRF and explicit fraud confirmation", async () => {
+    const detailPath = `/admin/fraud/${fraudReviewId}`;
+    const path = `${detailPath}/decision`;
+    const decide = vi
+      .fn<StagingFraudDecisionPort["decide"]>()
+      .mockResolvedValue("DECIDED");
+    const port: StagingFraudDecisionPort = {
+      canDecide: vi.fn().mockResolvedValue(true),
+      decide,
+    };
+    const controller = fixture({ fraudDecisions: port });
+    const detail = await controller.handle(authenticated("GET", detailPath));
+    const csrf = required(
+      new RegExp(
+        `action="${path}"[^>]*><input type="hidden" name="csrf" value="([a-f0-9]{64})"`,
+        "u",
+      ).exec(detail.body)?.[1],
+    );
+    expect(detail.body).toContain(
+      "Ich bestätige die gewählte Risikoentscheidung.",
+    );
+    const form = {
+      csrf,
+      resolution: "APPROVE",
+      confirm: "CONFIRM_FRAUD_DECISION",
+    };
+    const auditor = fixture({ role: "SECURITY_AUDITOR", fraudDecisions: port });
+    const view = await auditor.handle(authenticated("GET", detailPath));
+    expect(view.body).not.toContain("Entscheidung speichern");
+    const closed = await fixture({
+      fraudDecisions: port,
+      fraudResolvedAt: new Date("2026-09-02T09:32:00Z"),
+    }).handle(authenticated("GET", detailPath));
+    expect(closed.body).not.toContain("Entscheidung speichern");
+    const unconfigured = fixture();
+    const disabled = await unconfigured.handle(
+      authenticated("GET", detailPath),
+    );
+    expect(disabled.body).not.toContain("Entscheidung speichern");
+
+    const duplicate = authenticated("POST", path, { origin }, form);
+    duplicate.form.append("resolution", "REJECT");
+    for (const [server, post] of [
+      [auditor, authenticated("POST", path, { origin }, form)],
+      [unconfigured, authenticated("POST", path, { origin }, form)],
+      [
+        controller,
+        authenticated(
+          "POST",
+          path,
+          { origin: "https://other.example.test" },
+          form,
+        ),
+      ],
+      [
+        controller,
+        authenticated(
+          "POST",
+          path,
+          { origin },
+          { ...form, csrf: "0".repeat(64) },
+        ),
+      ],
+      [
+        controller,
+        authenticated("POST", path, { origin }, { ...form, confirm: "" }),
+      ],
+      [
+        controller,
+        authenticated(
+          "POST",
+          path,
+          { origin },
+          { ...form, operatorId: staffAdminId },
+        ),
+      ],
+      [
+        controller,
+        authenticated(
+          "POST",
+          path,
+          { origin },
+          { ...form, resolution: "ALLOW" },
+        ),
+      ],
+      [controller, duplicate],
+      [
+        controller,
+        authenticated(
+          "POST",
+          `/admin/fraud/${earlierFraudReviewId}/decision`,
+          { origin },
+          form,
+        ),
+      ],
+    ] as const) {
+      await expect(server.handle(post)).resolves.toMatchObject({
+        statusCode: 403,
+      });
+    }
+    await expect(
+      controller.handle(request("POST", path, { origin }, form)),
+    ).resolves.toMatchObject({
+      statusCode: 303,
+      headers: { Location: "/admin/login" },
+    });
+    await expect(
+      controller.handle(authenticated("GET", path)),
+    ).resolves.toMatchObject({ statusCode: 405 });
+    expect(decide).not.toHaveBeenCalled();
+
+    await expect(
+      controller.handle(authenticated("POST", path, { origin }, form)),
+    ).resolves.toMatchObject({
+      statusCode: 303,
+      headers: { Location: detailPath },
+    });
+    expect(decide).toHaveBeenCalledWith(
+      expect.objectContaining({
+        principal: expect.objectContaining({ adminId }),
+        reviewId: fraudReviewId,
+        resolution: "APPROVE",
+      }),
+    );
+    decide.mockResolvedValue("CONFLICT");
+    const conflict = await controller.handle(
+      authenticated(
+        "POST",
+        path,
+        { origin },
+        { ...form, resolution: "REJECT" },
+      ),
+    );
+    expect(conflict.statusCode).toBe(409);
+    expect(conflict.body).toContain("der Risikostand hat sich geändert");
+  });
+
+  it("shows links to other resolved fraud cases only for permitted viewers", async () => {
+    const request = authenticated("GET", `/admin/fraud/${fraudReviewId}`);
+    const historyHref = `href="/admin/fraud/${earlierFraudReviewId}"`;
+    const auditor = await fixture({
+      role: "SECURITY_AUDITOR",
+      fraudHistory: true,
+    }).handle(request);
+    expect(auditor.statusCode).toBe(200);
+    expect(auditor.body).toContain(historyHref);
+    expect(auditor.body).toContain("<strong>Abgelehnt</strong>");
+    expect(auditor.body).not.toContain("customer@example.test");
+    const denied = await fixture({
+      role: "SUPPORT",
+      fraudHistory: true,
+    }).handle(request);
+    expect(denied.statusCode).toBe(403);
+    expect(denied.body).not.toContain(historyHref);
+  });
+
+  it("shows elapsed wait for an open review and stable duration for a resolved review", async () => {
+    const path = `/admin/fraud/${fraudReviewId}`;
+    const clock = vi.spyOn(Date, "now");
+    try {
+      clock.mockReturnValue(Date.parse("2026-09-02T11:05:00Z"));
+      const open = await fixture().handle(authenticated("GET", path));
+      expect(open.body).toContain("Wartezeit: 2 Std. 5 Min.");
+      expect(open.body).toContain(
+        "Die offene Prüfung blockiert Beschaffung und Produktschlüsselzugriff.",
+      );
+      const closed = fixture({
+        fraudResolvedAt: new Date("2026-09-02T09:32:00Z"),
+      });
+      clock.mockReturnValue(Date.parse("2026-09-04T11:05:00Z"));
+      const resolved = await closed.handle(authenticated("GET", path));
+      expect(resolved.body).toContain("Prüfdauer: 32 Min.");
+      expect(resolved.body).not.toContain("Wartezeit:");
+      expect(resolved.body).not.toContain("Die offene Prüfung blockiert");
+      clock.mockReturnValue(Date.parse("2026-09-02T08:59:00Z"));
+      const invalid = await fixture().handle(authenticated("GET", path));
+      expect(invalid.body).toContain("Wartezeit: Nicht verfügbar");
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  it("renders bounded finance activity and protects the aggregate CSV export", async () => {
+    const days = [
+      {
+        date: "2026-08-31",
+        currency: "EUR",
+        capturedAmountMinor: "350",
+        capturedOrders: 1,
+        refundedAmountMinor: "0",
+        refundedOrders: 0,
+        partiallyRefundedOrders: 0,
+      },
+      {
+        date: "2026-09-02",
+        currency: "EUR",
+        capturedAmountMinor: "1599",
+        capturedOrders: 1,
+        refundedAmountMinor: "0",
+        refundedOrders: 0,
+        partiallyRefundedOrders: 1,
+      },
+    ];
+    const activity: AdminFinanceActivity = {
+      daily: days,
+      recent: [
+        {
+          orderId: targetOrderId,
+          orderReference: "KR0000001",
+          kind: "PARTIALLY_REFUNDED",
+          occurredAt: new Date("2026-09-02T10:00:00Z"),
+          currency: "EUR",
+          amountMinor: null,
+        },
+      ],
+    };
+    const period = "?period=custom&from=2026-09-01&to=2026-09-02";
+    const controller = fixture({ role: "FINANCE", financeActivity: activity });
+    const response = await controller.handle(
+      authenticated("GET", `/admin/finance${period}`),
+    );
+    expect(response.statusCode).toBe(200);
+    expect(response.body).toContain("15,99 EUR");
+    expect(response.body).toContain("3,50 EUR");
+    expect(response.body).toContain("Vorheriger Vergleichszeitraum");
+    expect(response.body).toContain(
+      'role="img" aria-label="Tagesverlauf des erfassten Zahlungsvolumens"',
+    );
+    expect(response.body).toContain("KR0000001");
+    expect(response.body).toContain("Teilweise erstattet");
+    expect(response.body).toContain(
+      '<td data-label="Betrag">Nicht verfügbar</td>',
+    );
+    expect(response.body).not.toContain("customer@example.test");
+    const exportPath = `/admin/finance/export${period}`;
+    const csv = await controller.handle(authenticated("GET", exportPath));
+    expect(csv).toMatchObject({
+      statusCode: 200,
+      headers: {
+        "Content-Type": "text/csv; charset=utf-8",
+        "Cache-Control": "no-store",
+      },
+    });
+    expect(csv.body).toContain('"2026-09-02";"EUR";"1599";"1";"0";"0";"1"');
+    expect(csv.body).not.toContain("2026-08-31");
+    expect(csv.body).not.toContain("KR0000001");
+    const guarded = await fixture({
+      financeActivity: {
+        daily: [
+          {
+            ...days[1],
+            currency: "=2+2",
+          } as AdminFinanceActivity["daily"][number],
+        ],
+        recent: [],
+      },
+    }).handle(authenticated("GET", exportPath));
+    expect(guarded.body).toContain('"\'=2+2"');
+    await expect(
+      fixture({ role: "SUPPORT" }).handle(authenticated("GET", exportPath)),
+    ).resolves.toMatchObject({ statusCode: 403 });
+    await expect(
+      controller.handle(authenticated("GET", "/admin/finance/export")),
+    ).resolves.toMatchObject({ statusCode: 400 });
+  });
+
+  it("preserves the full finance layout without fabricating figures for an empty dataset", async () => {
+    const response = await fixture({ financeRows: [] }).handle(
+      authenticated("GET", "/admin/finance"),
+    );
+    expect(response.statusCode).toBe(200);
+    expect(response.body).toContain('class="metric-grid finance-metrics"');
+    expect(
+      response.body.match(/<strong>Nicht verfügbar<\/strong>/gu),
+    ).toHaveLength(4);
+    expect(response.body).toContain("Keine Finanzdaten verfügbar");
+    expect(response.body).toContain(
+      "Für diese Ansicht ist noch kein zeitbezogener Zahlungsverlauf verfügbar.",
+    );
+    expect(response.body).toContain('id="finance-refund-title">Erstattungen');
+    expect(response.body).not.toContain("0,00 EUR");
+  });
+
+  it("lists contributing report records with signed pagination and omits them from PDF", async () => {
+    const calls: unknown[] = [];
+    const record = (index: number) => ({
+      id: targetOrderId,
+      linkId: targetOrderId,
+      currency: null,
+      date: "2026-08-03T08:30:00.123456Z",
+      values: [`registrierung-${index}@example.test`],
+    });
+    const controller = fixture({
+      reportRecords: async (area, kind, range, after) => {
+        calls.push({ area, kind, range, after });
+        return {
+          columns: [{ label: "E-Mail-Adresse" }],
+          linkArea: "customers",
+          records: after
+            ? [record(26)]
+            : Array.from({ length: 26 }, (_, index) => record(index + 1)),
+        };
+      },
+    });
+    const filters = "period=custom&from=2026-08-03&to=2026-08-04";
+    const path = `/admin/reports?area=customers&${filters}&metric=registrations`;
+    const first = await controller.handle(authenticated("GET", path));
+    expect(first.body).toContain("Neue Kundenkonten im Zeitraum");
+    expect(first.body).toContain("registrierung-1@example.test");
+    expect(first.body).not.toContain("registrierung-26@example.test");
+    const cursor = first.body.match(
+      /&amp;cursor=([A-Za-z0-9._-]+)#report-records/u,
+    )?.[1];
+    expect(cursor).toBeTruthy();
+    const second = await controller.handle(
+      authenticated("GET", `${path}&cursor=${cursor}`),
+    );
+    expect(second.body).toContain("registrierung-26@example.test");
+    expect(second.body).toContain("Erste Seite");
+    expect(second.body).not.toContain("registrierung-1@example.test");
+    await expect(
+      controller.handle(
+        authenticated(
+          "GET",
+          `${path.replace("metric=registrations", "metric=verified")}&cursor=${cursor}`,
+        ),
+      ),
+    ).resolves.toMatchObject({ statusCode: 400 });
+    const pdf = await controller.handle(
+      authenticated(
+        "GET",
+        `/admin/reports/export?area=customers&${filters}&metric=registrations`,
+      ),
+    );
+    expect(pdf.statusCode).toBe(200);
+    expect(pdf.body).not.toContain("@example.test");
+    expect(calls).toHaveLength(2);
+    const orders = await controller.handle(
+      authenticated("GET", `/admin/reports?area=orders&${filters}`),
+    );
+    expect(orders.body).toContain("Bestellungen im Zeitraum");
+    const denied = await fixture({
+      role: "FINANCE",
+      reportRecords: async () => {
+        throw new Error("Forbidden record read");
+      },
+    }).handle(authenticated("GET", path));
+    expect(denied.statusCode).toBe(403);
+  });
+
+  it("drills into topic KPIs without changing the report period or mixing counts and amounts", async () => {
+    const controller = fixture({
+      reportAggregates: async (_range, areas, detail) => {
+        const total = {
+          bucket: "total" as const,
+          label: null,
+          day: null,
+          currency: null,
+          count: 2,
+          amountMinor: "0",
+        };
+        const customers = { ...total, kind: "registrations" };
+        const finance = {
+          ...total,
+          kind: "captures",
+          currency: "EUR",
+          amountMinor: "2101",
+        };
+        if (areas.includes("customers"))
+          return detail
+            ? [
+                customers,
+                { ...customers, bucket: "day", day: "2026-08-03", count: 1 },
+                { ...customers, bucket: "day", day: "2026-08-04", count: 1 },
+                { ...customers, bucket: "group", label: "VERIFIED" },
+                { ...customers, kind: "verified" },
+              ]
+            : [{ ...customers, count: 1 }];
+        if (areas.includes("finance"))
+          return detail
+            ? [finance, { ...finance, bucket: "day", day: "2026-08-03" }]
+            : [];
+        return [];
+      },
+    });
+    const range = "period=custom&from=2026-08-03&to=2026-08-04";
+    const topic = await controller.handle(
+      authenticated("GET", `/admin/reports?area=customers&${range}`),
+    );
+    expect(topic.body).toContain(
+      "area=customers&amp;period=custom&amp;from=2026-08-03&amp;to=2026-08-04&amp;metric=registrations#report-kpi-detail",
+    );
+    const registrations = await controller.handle(
+      authenticated(
+        "GET",
+        `/admin/reports?area=customers&${range}&metric=registrations`,
+      ),
+    );
+    expect(registrations.statusCode).toBe(200);
+    expect(registrations.body).toContain(
+      '#report-kpi-detail" aria-current="true"',
+    );
+    expect(registrations.body).toContain(
+      'id="report-kpi-title">Neue Kundenkonten',
+    );
+    expect(registrations.body).toContain('datetime="2026-08-03"');
+    expect(registrations.body).toContain('datetime="2026-08-04"');
+    expect(registrations.body).toContain("Nach Verifizierungsstatus");
+    expect(registrations.body).toContain('name="metric" value="registrations"');
+    expect(registrations.body).not.toContain("customer@example.test");
+    const empty = await controller.handle(
+      authenticated(
+        "GET",
+        `/admin/reports?area=customers&${range}&metric=ordering-customers`,
+      ),
+    );
+    expect(empty.body).toContain("Keine Tageswerte im Zeitraum");
+    expect(empty.body).not.toContain("Nach Verifizierungsstatus");
+    const average = await controller.handle(
+      authenticated(
+        "GET",
+        `/admin/reports?area=finance&${range}&metric=captures-average`,
+      ),
+    );
+    expect(average.body).toContain('data-label="Wert">10,51 EUR</td>');
+    const invalid = await controller.handle(
+      authenticated(
+        "GET",
+        `/admin/reports?area=customers&${range}&metric=captures-average`,
+      ),
+    );
+    expect(invalid.body).not.toContain('id="report-kpi-detail"');
+  });
+
+  it("applies one date window across the authorized reports and a separate PDF selection", async () => {
+    const audit = new MemoryAudit();
+    const calls: unknown[] = [];
+    const controller = fixture({
+      role: "FINANCE",
+      reportAudit: audit,
+      reportAggregates: async (range, areas, detail) => {
+        calls.push({ range, areas, detail });
+        return areas.includes("finance") && detail
+          ? [
+              {
+                kind: "captures",
+                bucket: "total",
+                currency: "EUR",
+                count: 2,
+                amountMinor: "2101",
+                label: null,
+                day: null,
+              },
+              {
+                kind: "captures",
+                bucket: "total",
+                currency: "USD",
+                count: 1,
+                amountMinor: "400",
+                label: null,
+                day: null,
+              },
+              {
+                kind: "captures",
+                bucket: "day",
+                currency: "EUR",
+                count: 2,
+                amountMinor: "2101",
+                label: null,
+                day: range.from,
+              },
+            ]
+          : [];
+      },
+    });
+    const result = await controller.handle(
+      authenticated(
+        "GET",
+        "/admin/reports?period=custom&from=2026-08-03&to=2026-08-05",
+      ),
+    );
+    expect(result.statusCode).toBe(200);
+    expect(result.body).toContain("21,01 EUR / 4,00 USD");
+    expect(result.body).toContain("21,01 EUR");
+    expect(result.body).not.toContain("area=catalog");
+    expect(calls).toEqual([
+      {
+        range: { from: "2026-08-03", to: "2026-08-05" },
+        areas: ["orders", "promotions", "finance"],
+        detail: true,
+      },
+      {
+        range: { from: "2026-07-31", to: "2026-08-02" },
+        areas: ["orders", "promotions", "finance"],
+        detail: false,
+      },
+    ]);
+    const finance = await controller.handle(
+      authenticated(
+        "GET",
+        "/admin/reports?area=finance&period=custom&from=2026-08-03&to=2026-08-05",
+      ),
+    );
+    expect(finance.body).toContain("10,51 EUR / 4,00 USD");
+    const pdf = await controller.handle(
+      authenticated(
+        "GET",
+        "/admin/reports/export?area=finance&from=2026-07-01&to=2026-07-02&detail=daily",
+      ),
+    );
+    expect(pdf).toMatchObject({
+      statusCode: 200,
+      headers: {
+        "Content-Type": "application/pdf",
+        "Content-Disposition":
+          'attachment; filename="keyrano-bericht-finance-2026-07-01-2026-07-02.pdf"',
+        "Cache-Control": "no-store",
+      },
+    });
+    expect(pdf.body).toMatch(/^%PDF-1\.4\n/u);
+    expect(pdf.body).toContain("2026-07-01: 21,01 EUR");
+    expect(pdf.body).not.toMatch(
+      /customer@example\.test|ciphertext|claim_code|session/iu,
+    );
+    expect(audit.events).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          reasonCode: "ADMIN_REPORTS_EXPORTED",
+          metadata: { action: "ADMIN_REPORTS_EXPORTED", resultCount: 2 },
+        }),
+      ]),
+    );
+    const count = calls.length;
+    for (const [path, statusCode] of [
+      ["/admin/reports?area=fraud", 403],
+      ["/admin/reports/export?area=catalog&from=2026-07-01&to=2026-07-02", 403],
+      ["/admin/reports?area=overview&area=finance", 400],
+      ["/admin/reports?period=custom&from=2026-08-05&to=2026-08-03", 400],
+      ["/admin/reports?period=custom&from=2026-04-01&to=2026-08-03", 400],
+      ["/admin/reports/export?area=finance", 400],
+    ] as const) {
+      await expect(
+        controller.handle(authenticated("GET", path)),
+      ).resolves.toMatchObject({ statusCode });
+    }
+    expect(calls).toHaveLength(count);
+    await expect(
+      fixture({ role: "SUPPORT" }).handle(
+        authenticated(
+          "GET",
+          "/admin/reports/export?from=2026-07-01&to=2026-07-02",
+        ),
+      ),
+    ).resolves.toMatchObject({ statusCode: 403 });
   });
 
   it("renders real operational read models and keeps finance role-scoped", async () => {
@@ -621,15 +1344,28 @@ describe("AdminHttpController", () => {
     expect(finance.body).toContain("9.007.199.254.740.993,12 EUR");
     expect(finance.body).toContain("Teilweise erstattete Bestellungen (EUR)");
     expect(finance.body).toContain("Gesamtsicht ohne Datumsfilter");
+    expect(finance.body).toContain('class="metric-grid finance-metrics"');
+    expect(finance.body).toContain(
+      'id="finance-payment-title">Zahlungsübersicht',
+    );
+    expect(finance.body).toContain('id="finance-refund-title">Erstattungen');
+    expect(finance.body).toContain('type="date"');
+    expect(finance.body).not.toContain("CSV exportieren");
     expect(finance.body).toContain(
       "Autoritative Teil-Erstattungsbeträge liegen im Bestellmodell derzeit nicht vor",
     );
     const report = await controller.handle(
       authenticated("GET", "/admin/reports"),
     );
-    expect(report.body).toContain("Erfasstes Zahlungsvolumen (EUR)");
-    expect(report.body).toContain("Teilweise erstattete Bestellungen (EUR)");
-    expect(report.body).toContain("Gesamtsicht ohne Datumsfilter");
+    expect(report.statusCode).toBe(200);
+    expect(report.body.match(/class="metric-card"/gu)).toHaveLength(8);
+    expect(report.body).toContain("Erfasstes Zahlungsvolumen");
+    expect(report.body).toContain("Neonpfad: Berlin");
+    expect(report.body).toContain("Bestellungen nach Status");
+    expect(report.body).toContain("Zeitverlauf");
+    expect(report.body).not.toContain("customer-a@example.test");
+    expect(report.body).toContain("Vorzeitraum");
+    expect(report.body).not.toContain("finance-workspace");
     const dashboard = await controller.handle(authenticated("GET", "/admin/"));
     expect(dashboard.body).toContain("Erfasstes Zahlungsvolumen");
     expect(dashboard.body).toContain("Serverstatus");
@@ -1053,6 +1789,10 @@ describe("AdminHttpController", () => {
     expect(ownerResponse.body).toContain(
       "Manuelle Betrugsprüfung erforderlich",
     );
+    expect(ownerResponse.body).toContain("Bestellung KR0000001");
+    expect(ownerResponse.body).toContain(
+      `href="/admin/fraud/${fraudReviewId}"`,
+    );
     expect(ownerResponse.body).not.toMatch(
       /class="[^"]*(badge-count|unread-count)/iu,
     );
@@ -1068,6 +1808,7 @@ describe("AdminHttpController", () => {
     expect(supportResponse.body).not.toContain(
       "Manuelle Betrugsprüfung erforderlich",
     );
+    expect(supportResponse.body).not.toContain(`/admin/fraud/${fraudReviewId}`);
     expect(supportResponse.body).not.toContain("Betriebsfunktion pausiert");
   });
 
@@ -1143,6 +1884,90 @@ describe("AdminHttpController", () => {
     expect(supportSettings.statusCode).toBe(403);
   });
 
+  it("renders semantic icons in the four support KPI cards", async () => {
+    const response = await fixture().handle(
+      authenticated("GET", "/admin/support"),
+    );
+
+    expect(response.statusCode).toBe(200);
+    const metrics = response.body
+      .split('aria-label="Supportkennzahlen">')[1]
+      ?.split("</section>")[0];
+    expect(
+      [...(metrics ?? "").matchAll(/<use href="#icon-([^"]+)"><\/use>/gu)].map(
+        ([, name]) => name,
+      ),
+    ).toEqual(["headset", "file", "clock", "alert"]);
+  });
+
+  it("offers internal ticket creation only to authorized staff and requires exact-origin CSRF", async () => {
+    const supportOperations = new CapturingSupportOperations();
+    const controller = fixture({ supportOperations });
+    const path = "/admin/support/new";
+    const list = await controller.handle(
+      authenticated("GET", "/admin/support"),
+    );
+    expect(list.body).toContain('href="/admin/support/new"');
+    const page = await controller.handle(authenticated("GET", path));
+    expect(page.body).toContain("Interne Erstnotiz");
+    const csrf = required(
+      /name="csrf" value="([a-f0-9]{64})"/u.exec(
+        page.body.slice(page.body.indexOf('action="/admin/support/new"')),
+      )?.[1],
+    );
+    const form = {
+      csrf,
+      category: "OTHER",
+      priority: "HIGH",
+      message: "Synthetic internal ticket",
+      order_id: "",
+    };
+    const finance = fixture({ role: "FINANCE", supportOperations });
+    await expect(
+      finance.handle(authenticated("GET", path)),
+    ).resolves.toMatchObject({ statusCode: 403 });
+    await expect(
+      finance.handle(authenticated("POST", path, { origin }, form)),
+    ).resolves.toMatchObject({ statusCode: 403 });
+    await expect(
+      controller.handle(authenticated("POST", path, {}, form)),
+    ).resolves.toMatchObject({ statusCode: 403 });
+    await expect(
+      controller.handle(
+        authenticated(
+          "POST",
+          path,
+          { origin },
+          { ...form, customer_id: targetOrderId },
+        ),
+      ),
+    ).resolves.toMatchObject({ statusCode: 403 });
+    await expect(
+      controller.handle(
+        authenticated(
+          "POST",
+          path,
+          { origin },
+          { ...form, order_id: "invalid" },
+        ),
+      ),
+    ).resolves.toMatchObject({ statusCode: 400 });
+    expect(supportOperations.creations).toHaveLength(0);
+    await expect(
+      controller.handle(authenticated("POST", path, { origin }, form)),
+    ).resolves.toMatchObject({
+      headers: { Location: `/admin/support/${targetOrderId}` },
+      statusCode: 303,
+    });
+    expect(supportOperations.creations).toHaveLength(1);
+    expect(supportOperations.creations[0]).toMatchObject({
+      category: "OTHER",
+      priority: "HIGH",
+      message: "Synthetic internal ticket",
+      orderId: null,
+    });
+  });
+
   it("renders support detail and protects customer-visible replies with exact-origin CSRF", async () => {
     const supportOperations = new CapturingSupportOperations();
     const controller = fixture({ supportOperations });
@@ -1156,6 +1981,14 @@ describe("AdminHttpController", () => {
 
     expect(detail.statusCode).toBe(200);
     expect(detail.body).toContain("Supportfall ");
+    expect(detail.body).toContain("<dt>Kurz-ID</dt><dd>20000000-0000</dd>");
+    expect(detail.body).toContain("Supportfall erstellt");
+    expect(detail.body).toContain("Priorität geändert");
+    expect(detail.body).toContain("Normal → Hoch");
+    expect(detail.body).toContain("Supportfall geschlossen");
+    expect(detail.body).toContain("Gelöst → Geschlossen");
+    expect(detail.body).toContain("Support-Team (Sascha, 1001) ·");
+    expect(detail.body).not.toContain("Unbekannter Status");
     expect(detail.body).toContain("Für Kunden sichtbar");
     expect(detail.body).toContain("Interne Notiz");
     expect(detail.body).toContain("Status ändern");
@@ -1327,11 +2160,27 @@ describe("AdminHttpController", () => {
     ).resolves.toMatchObject({ statusCode: 403 });
 
     const staff = await fixture().handle(authenticated("GET", "/admin/staff"));
+    const createStaffPage = await fixture().handle(
+      authenticated("GET", "/admin/staff/new"),
+    );
+    expect(staff.body).toContain('href="/admin/staff/new"');
+    expect(staff.body).not.toContain('name="first_name"');
+    expect(createStaffPage.body).toContain(
+      "Die Mitarbeiter-ID wird automatisch vergeben.",
+    );
+    expect(createStaffPage.body).not.toMatch(
+      /name="(employee_number|password)"/u,
+    );
+    const roles = await fixture().handle(
+      authenticated("GET", "/admin/staff?view=roles&role=SUPPORT"),
+    );
+    expect(roles.body).toContain("Standardrechte");
+    expect(roles.body).toContain("Nicht enthalten");
     expect(staff.statusCode).toBe(200);
     expect(staff.body).toContain("Mitarbeiter &amp; Rollen");
     expect(staff.body).toContain('class="staff-table"');
     expect(staff.body).toContain('data-label="Mitarbeiter-ID"');
-    expect(staff.body).toContain('data-label="Anmeldekennung"');
+    expect(staff.body).toContain("synthetic.staff@example.test");
     expect(staff.body).toContain("Support");
     expect(staff.body).toContain("Aktiv");
     expect(staff.body).toContain(
@@ -1416,10 +2265,154 @@ describe("AdminHttpController", () => {
           { csrf: required(csrf), role: "FINANCE" },
         ),
       ),
+    ).resolves.toMatchObject({ statusCode: 403 });
+    await expect(
+      controller.handle(
+        authenticated(
+          "POST",
+          action,
+          { origin },
+          { csrf: required(csrf), role: "FINANCE", confirm: "yes" },
+        ),
+      ),
     ).resolves.toMatchObject({
       statusCode: 303,
       headers: { Location: detailPath },
     });
+  });
+
+  it("edits staff profile fields in place only after opening the settings control", async () => {
+    const controller = fixture();
+    const path = `/admin/staff/${targetOrderId}`;
+    const view = await controller.handle(authenticated("GET", path));
+    expect(view.body).toContain(
+      `href="${path}?edit=profile#staff-profile" aria-label="Stammdaten bearbeiten"`,
+    );
+    expect(view.body).not.toContain("Stammdaten speichern");
+    expect(view.body).not.toContain('name="first_name"');
+    const editing = await controller.handle(
+      authenticated("GET", `${path}?edit=profile`),
+    );
+    const form =
+      editing.body
+        .split('class="staff-profile-form"')[1]
+        ?.split("</form>")[0] ?? "";
+    expect(form).toContain('name="first_name"');
+    expect(form).toContain('name="last_name"');
+    expect(form).toContain('name="email"');
+    expect(form).toContain("Mitarbeiter-ID");
+    expect(form).toContain("Stammdaten speichern");
+    expect(form).toContain("Änderung der Stammdaten bestätigen");
+    expect(form).toContain(`href="${path}#staff-profile">Abbrechen`);
+    const csrf = required(
+      /name="csrf" value="([a-f0-9]{64})"/u.exec(form)?.[1],
+    );
+    const fields = {
+      csrf,
+      first_name: "Synthetic",
+      last_name: "Staff",
+      email: "example@example.test",
+    };
+    await expect(
+      controller.handle(
+        authenticated("POST", `${path}/profile`, { origin }, fields),
+      ),
+    ).resolves.toMatchObject({ statusCode: 403 });
+    await expect(
+      controller.handle(
+        authenticated(
+          "POST",
+          `${path}/profile`,
+          { origin },
+          { ...fields, confirm: "yes" },
+        ),
+      ),
+    ).resolves.toMatchObject({
+      statusCode: 303,
+      headers: { Location: `${path}?notice=profile-saved` },
+    });
+  });
+
+  it("only enables confirmed deletion for a disabled employee", async () => {
+    const detailPath = `/admin/staff/${targetOrderId}`;
+    const action = `${detailPath}/delete`;
+    for (const staffStatus of ["ACTIVE", "DISABLED"] as const) {
+      const controller = fixture({ staffStatus });
+      const detail = await controller.handle(authenticated("GET", detailPath));
+      const form =
+        detail.body
+          .split('class="inline-form staff-delete-form"')[1]
+          ?.split("</form>")[0] ?? "";
+      expect(form).toContain(
+        staffStatus === "ACTIVE"
+          ? 'type="submit" disabled>Löschen'
+          : 'name="confirm" value="yes" required',
+      );
+      const csrf = required(
+        /name="csrf" value="([a-f0-9]{64})"/u.exec(form)?.[1],
+      );
+      await expect(
+        controller.handle(authenticated("POST", action, { origin }, { csrf })),
+      ).resolves.toMatchObject({ statusCode: 403 });
+      await expect(
+        controller.handle(
+          authenticated("POST", action, { origin }, { csrf, confirm: "yes" }),
+        ),
+      ).resolves.toMatchObject({
+        statusCode: 303,
+        headers: {
+          Location:
+            staffStatus === "ACTIVE"
+              ? `${detailPath}?notice=delete-blocked`
+              : "/admin/staff",
+        },
+      });
+    }
+  });
+
+  it("sends a staff invitation to the newly created identity, not a password", async () => {
+    const invitations: Parameters<AdminPasswordResetPort["requestForStaff"]>[] =
+      [];
+    const controller = fixture({
+      staffMail: async (...args) => {
+        invitations.push(args);
+        return "ACCEPTED";
+      },
+    });
+    const create = await controller.handle(
+      authenticated("GET", "/admin/staff/new"),
+    );
+    const form =
+      create.body.split('action="/admin/staff" method="post"')[1] ?? "";
+    const csrf = required(
+      /name="csrf" value="([a-f0-9]{64})"/u.exec(form)?.[1],
+    );
+    const response = await controller.handle(
+      authenticated(
+        "POST",
+        "/admin/staff",
+        { origin },
+        {
+          csrf,
+          first_name: "Synthetic",
+          last_name: "Employee",
+          email: "new@example.test",
+          role: "SUPPORT",
+        },
+      ),
+    );
+    expect(response.statusCode).toBe(303);
+    expect(invitations).toHaveLength(1);
+    expect(invitations[0]).toEqual([
+      adminId,
+      expect.any(String),
+      "new@example.test",
+      expect.any(String),
+      true,
+    ]);
+    expect(response.headers.Location).toBe(
+      `/admin/staff/${invitations[0]?.[1]}?notice=invite-sent`,
+    );
   });
 
   it("renders the bounded campaign workspace and parses human discount values", async () => {
@@ -1631,6 +2624,18 @@ const fixture = (
     readonly backendUnavailable?: boolean;
     readonly controlMutation?: AdminOperationsControlMutationPort;
     readonly customerAccessConfirmed?: boolean;
+    readonly emptyFraud?: boolean;
+    readonly noFraudHistory?: boolean;
+    readonly financeRows?: readonly AdminFinanceCurrencySummary[];
+    readonly financeActivity?: AdminFinanceActivity;
+    readonly reportAggregates?: AdminOperationsRepository["reportAggregates"];
+    readonly reportRecords?: AdminOperationsRepository["reportRecords"];
+    readonly reportAudit?: MemoryAudit;
+    readonly fraudOrderMissing?: boolean;
+    readonly fraudDecisions?: StagingFraudDecisionPort;
+    readonly fraudHistory?: boolean;
+    readonly fraudReasons?: readonly string[];
+    readonly fraudResolvedAt?: Date;
     readonly supportOperations?: AdminSupportOperationsPort;
     readonly supplierMutations?: AdminSupplierMutationRepository;
     readonly supplierIntegrated?: boolean;
@@ -1638,12 +2643,30 @@ const fixture = (
     readonly promotionEvidence?: boolean;
     readonly delayed?: StagingDelayedFulfillmentPort;
     readonly delayedEligible?: boolean;
-    readonly role?: "PROJECT_OWNER" | "SUPPORT";
+    readonly role?:
+      "PROJECT_OWNER" | "SUPPORT" | "FINANCE" | "SECURITY_AUDITOR";
     readonly passwordResetResult?:
       "COMPLETED" | "INVALID_OR_EXPIRED" | "PASSWORD_INVALID";
+    readonly staffMail?: AdminPasswordResetPort["requestForStaff"];
+    readonly staffStatus?: "ACTIVE" | "DISABLED";
   } = {},
 ): AdminHttpController => {
-  const audit = new MemoryAudit();
+  const audit = options.reportAudit ?? new MemoryAudit();
+  const fraudReview = {
+    openedAt: new Date("2026-09-02T09:00:00.000Z"),
+    orderId: targetOrderId,
+    orderReference: "KR0000001",
+    reasonCodes: options.fraudReasons ?? [
+      "MANUAL_REVIEW_POLICY_MATCH",
+      "PAYMENT_NOT_CONFIRMED",
+      "VELOCITY_ORDER_COUNT_REVIEW",
+      "VELOCITY_AMOUNT_REVIEW",
+      "INTERNAL_TEST_SIGNAL",
+    ],
+    resolvedAt: options.fraudResolvedAt ?? null,
+    reviewId: fraudReviewId,
+    status: options.fraudResolvedAt ? "APPROVED" : "OPEN",
+  };
   const sessions: AdminSessionRepository = {
     findByHash: async (hash) => {
       if (hash === hashAdminSession(rawSession, hmacMaterial)) {
@@ -1681,6 +2704,7 @@ const fixture = (
         : { authenticated: false },
   };
   const passwordReset: AdminPasswordResetPort = {
+    requestForStaff: options.staffMail ?? (async () => "ACCEPTED"),
     request: async () => ({ accepted: true }),
     reset: async (_token, password, confirmation) =>
       password !== confirmation
@@ -1714,6 +2738,7 @@ const fixture = (
         totalOrders: 1,
       };
     },
+    findSummary: async () => (options.fraudOrderMissing ? null : summary()),
     findDetail: async () => ({
       ...(options.delayedEligible ? eligibleSummary() : summary()),
       correlationId: "corr-admin",
@@ -1763,6 +2788,9 @@ const fixture = (
   const staff: AdminStaffRepository = {
     changeRole: async () => "UPDATED",
     create: async () => "UPDATED",
+    updateProfile: async () => "UPDATED",
+    deleteDisabledProfile: async () =>
+      options.staffStatus === "DISABLED" ? "UPDATED" : "DELETE_BLOCKED",
     findDetail: async () => ({
       activeIndividualCapabilities: [],
       adminId: targetOrderId,
@@ -1786,26 +2814,31 @@ const fixture = (
           role: "SUPPORT",
         },
       ],
-      status: "ACTIVE",
+      status: options.staffStatus ?? "ACTIVE",
       updatedAt: new Date("2026-09-01T09:00:00.000Z"),
     }),
     grantPermission: async () => "UPDATED",
-    list: async () => [
-      {
-        adminId: targetOrderId,
-        createdAt: new Date("2026-09-01T09:00:00.000Z"),
-        displayName: "Synthetic <script>alert(1)</script> Staff",
-        emailNormalized: "synthetic.staff@example.test",
-        employeeNumber: "STAFF-001",
-        firstName: "Synthetic",
-        hasAdditionalPermissions: false,
-        lastLoginAt: null,
-        lastName: "Staff",
-        role: "SUPPORT",
-        status: "ACTIVE",
-        updatedAt: new Date("2026-09-01T09:00:00.000Z"),
-      },
-    ],
+    list: async () => ({
+      totalCount: 1,
+      metrics: { total: 1, active: 1, additional: 0, roles: { SUPPORT: 1 } },
+      activity: [],
+      staff: [
+        {
+          adminId: targetOrderId,
+          createdAt: new Date("2026-09-01T09:00:00.000Z"),
+          displayName: "Synthetic <script>alert(1)</script> Staff",
+          emailNormalized: "synthetic.staff@example.test",
+          employeeNumber: "STAFF-001",
+          firstName: "Synthetic",
+          hasAdditionalPermissions: false,
+          lastLoginAt: null,
+          lastName: "Staff",
+          role: "SUPPORT",
+          status: "ACTIVE",
+          updatedAt: new Date("2026-09-01T09:00:00.000Z"),
+        },
+      ],
+    }),
     listAudit: async () => ({
       entries: [
         {
@@ -1831,16 +2864,70 @@ const fixture = (
     setStatus: async () => "UPDATED",
   };
   const operations: AdminOperationsRepository = {
-    financeSummary: async () => [
-      {
-        capturedAmountMinor: "900719925474099312",
-        capturedOrders: 1,
-        currency: "EUR",
-        partiallyRefundedOrders: 1,
-        refundedAmountMinor: "0",
-        refundedOrders: 0,
-      },
-    ],
+    reportRecords:
+      options.reportRecords ?? (async () => ({ columns: [], records: [] })),
+    financeSummary: async () =>
+      options.financeRows ?? [
+        {
+          capturedAmountMinor: "900719925474099312",
+          capturedOrders: 1,
+          currency: "EUR",
+          partiallyRefundedOrders: 1,
+          refundedAmountMinor: "0",
+          refundedOrders: 0,
+        },
+      ],
+    reportAggregates:
+      options.reportAggregates ??
+      (async (range, areas, detail) =>
+        detail
+          ? [
+              ...(areas.includes("orders")
+                ? [
+                    {
+                      kind: "orders",
+                      bucket: "total" as const,
+                      label: null,
+                      day: null,
+                      currency: null,
+                      count: 2,
+                      amountMinor: "0",
+                    },
+                    {
+                      kind: "orders",
+                      bucket: "day" as const,
+                      label: null,
+                      day: range.from,
+                      currency: null,
+                      count: 2,
+                      amountMinor: "0",
+                    },
+                    {
+                      kind: "orders",
+                      bucket: "group" as const,
+                      label: "COMPLETED",
+                      day: null,
+                      currency: null,
+                      count: 2,
+                      amountMinor: "0",
+                    },
+                  ]
+                : []),
+              ...(areas.includes("catalog")
+                ? [
+                    {
+                      kind: "product-units",
+                      bucket: "group" as const,
+                      label: "Neonpfad: Berlin",
+                      day: null,
+                      currency: null,
+                      count: 1,
+                      amountMinor: "0",
+                    },
+                  ]
+                : []),
+            ]
+          : []),
     listCustomers: async () => ({
       items: [
         {
@@ -1878,18 +2965,56 @@ const fixture = (
       orderCount: 1,
       verificationState: "VERIFIED",
     }),
-    listFraudReviews: async () => ({
-      items: [
-        {
-          openedAt: new Date("2026-09-02T09:00:00.000Z"),
-          orderId: targetOrderId,
-          reasonCodes: ["MANUAL_REVIEW_REQUIRED"],
-          resolvedAt: null,
-          reviewId: targetOrderId,
-          status: "OPEN",
-        },
-      ],
+    fraudReviewMetrics: async () => ({
+      total: options.noFraudHistory ? 0 : 9,
+      open: options.noFraudHistory ? 0 : 3,
+      approved: options.noFraudHistory ? 0 : 4,
+      rejected: options.noFraudHistory ? 0 : 1,
+      cancelled: options.noFraudHistory ? 0 : 1,
+      oldestOpenAt: options.noFraudHistory ? null : fraudReview.openedAt,
+      decisionSampleSize: options.noFraudHistory ? 0 : 5,
+      averageDecisionSeconds: options.noFraudHistory ? null : 1440,
     }),
+    fraudReviewTrend: async () => [
+      {
+        date: "2026-09-01",
+        opened: options.noFraudHistory ? 0 : 1,
+        approved: 0,
+        rejected: 0,
+      },
+      {
+        date: "2026-09-02",
+        opened: 0,
+        approved: options.noFraudHistory ? 0 : 1,
+        rejected: 0,
+      },
+    ],
+    financeActivity: async (range) => ({
+      daily: (options.financeActivity?.daily ?? []).filter(
+        (row) => row.date >= range.from && row.date <= range.to,
+      ),
+      recent: (options.financeActivity?.recent ?? []).filter((event) => {
+        const date = event.occurredAt.toISOString().slice(0, 10);
+        return date >= range.from && date <= range.to;
+      }),
+    }),
+    listFraudReviews: async () => ({
+      items: options.emptyFraud ? [] : [fraudReview],
+    }),
+    findFraudReview: async (id) =>
+      !options.emptyFraud && id === fraudReviewId ? fraudReview : null,
+    listFraudReviewHistory: async (order, review) =>
+      options.fraudHistory &&
+      order === targetOrderId &&
+      review === fraudReviewId
+        ? [
+            {
+              reviewId: earlierFraudReviewId,
+              status: "REJECTED",
+              resolvedAt: new Date("2026-09-01T10:00:00Z"),
+            },
+          ]
+        : [],
     listOperationsControls: async () => [
       {
         capability: "PROCUREMENT_CREATE",
@@ -2049,6 +3174,7 @@ const fixture = (
       "STAGING",
       () => new Date("2026-09-02T10:00:00.000Z"),
     ),
+    options.fraudDecisions,
   );
 };
 
@@ -2240,12 +3366,22 @@ class CapturingControlMutation implements AdminOperationsControlMutationPort {
 }
 
 class CapturingSupportOperations implements AdminSupportOperationsPort {
+  public readonly creations: Parameters<
+    AdminSupportOperationsPort["create"]
+  >[0][] = [];
   public readonly notes: Parameters<
     AdminSupportOperationsPort["addNote"]
   >[0][] = [];
 
   public async detail() {
     return supportDetailFixture();
+  }
+
+  public async create(
+    input: Parameters<AdminSupportOperationsPort["create"]>[0],
+  ) {
+    this.creations.push(input);
+    return { detail: supportDetailFixture(), status: "OK" as const };
   }
 
   public async addNote(
@@ -2270,6 +3406,13 @@ class CapturingSupportOperations implements AdminSupportOperationsPort {
 }
 
 const supportDetailFixture = () => ({
+  operators: [
+    {
+      adminId: "operator-fixture",
+      displayName: "Sascha",
+      employeeNumber: "1001",
+    },
+  ],
   case: {
     category: "ORDER_STATUS" as const,
     closedAt: null,
@@ -2300,6 +3443,34 @@ const supportDetailFixture = () => ({
       occurredAt: new Date("2026-09-02T08:00:00.000Z"),
       toPriority: null,
       toStatus: null,
+    },
+    {
+      actorReference: "operator-fixture",
+      actorType: "OPERATOR" as const,
+      caseId: targetOrderId,
+      eventType: "PRIORITY_CHANGED" as const,
+      fromPriority: "NORMAL" as const,
+      fromStatus: null,
+      id: "50000000-0000-4000-8000-000000000002",
+      linkTargetId: null,
+      linkType: null,
+      occurredAt: new Date("2026-09-02T08:30:00.000Z"),
+      toPriority: "HIGH" as const,
+      toStatus: null,
+    },
+    {
+      actorReference: "operator-fixture",
+      actorType: "OPERATOR" as const,
+      caseId: targetOrderId,
+      eventType: "CASE_CLOSED" as const,
+      fromPriority: null,
+      fromStatus: "RESOLVED" as const,
+      id: "50000000-0000-4000-8000-000000000003",
+      linkTargetId: null,
+      linkType: null,
+      occurredAt: new Date("2026-09-02T09:00:00.000Z"),
+      toPriority: null,
+      toStatus: "CLOSED" as const,
     },
   ],
   links: [],

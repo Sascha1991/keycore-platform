@@ -6,8 +6,21 @@ import {
 } from "node:crypto";
 
 import { validateAuditEvent, type AuditEvent } from "../domain/audit.js";
-import type { CorrelationId } from "../domain/identifiers.js";
+import type { CorrelationId, OrderId } from "../domain/identifiers.js";
 import type { AuditEventPort } from "../ports/core.js";
+import {
+  resolveAdminFinancePeriod,
+  type AdminFinanceDateRange,
+  type AdminFinancePeriodSelection,
+} from "./admin-finance.js";
+import {
+  adminReportAreas,
+  resolveAdminReportSelection,
+  type AdminReportAggregate,
+  type AdminReportArea,
+  type AdminReportRecords,
+  type AdminReportsWorkspace,
+} from "./admin-reports.js";
 import type {
   ChangeOperationsControlResult,
   OperationsCapability,
@@ -17,6 +30,7 @@ import type {
 import type {
   OperatorSupportCaseDetail,
   OperatorSupportCaseResult,
+  SupportCaseCategory,
   SupportCasePriority,
   SupportCaseResolutionCode,
   SupportCaseStatus,
@@ -310,10 +324,40 @@ export interface AdminSupportCaseSummary {
 export interface AdminFraudReviewSummary {
   readonly reviewId: string;
   readonly orderId: string;
+  readonly orderReference: string;
   readonly status: string;
   readonly reasonCodes: readonly string[];
   readonly openedAt: Date;
   readonly resolvedAt: Date | null;
+}
+
+export interface AdminFraudReviewHistoryEntry {
+  readonly reviewId: string;
+  readonly status: string;
+  readonly resolvedAt: Date;
+}
+
+export interface AdminFraudReviewDetail {
+  readonly review: AdminFraudReviewSummary;
+  readonly history: readonly AdminFraudReviewHistoryEntry[];
+}
+
+export interface AdminFraudReviewMetrics {
+  readonly total: number;
+  readonly open: number;
+  readonly approved: number;
+  readonly rejected: number;
+  readonly cancelled: number;
+  readonly oldestOpenAt: Date | null;
+  readonly decisionSampleSize: number;
+  readonly averageDecisionSeconds: number | null;
+}
+
+export interface AdminFraudReviewDay {
+  readonly date: string;
+  readonly opened: number;
+  readonly approved: number;
+  readonly rejected: number;
 }
 
 export interface AdminOperationsControlSummary {
@@ -338,6 +382,58 @@ export interface AdminFinanceCurrencySummary {
   readonly refundedOrders: number;
   readonly partiallyRefundedOrders: number;
 }
+
+export interface AdminFinanceDailySummary extends AdminFinanceCurrencySummary {
+  readonly date: string;
+}
+
+export interface AdminFinanceEvent {
+  readonly orderId: string;
+  readonly orderReference: string;
+  readonly kind: (typeof adminCapturedPaymentVolumeStates)[number];
+  readonly occurredAt: Date;
+  readonly currency: string;
+  readonly amountMinor: string | null;
+}
+
+export interface AdminFinanceActivity {
+  readonly daily: readonly AdminFinanceDailySummary[];
+  readonly recent: readonly AdminFinanceEvent[];
+}
+
+export interface AdminFinanceWorkspace {
+  readonly period: AdminFinancePeriodSelection;
+  readonly totals: readonly AdminFinanceCurrencySummary[];
+  readonly activity: AdminFinanceActivity | null;
+  readonly previousTotals: readonly AdminFinanceCurrencySummary[];
+}
+
+const sumFinanceDays = (
+  days: readonly AdminFinanceDailySummary[],
+): readonly AdminFinanceCurrencySummary[] => {
+  const currencies = new Map<string, AdminFinanceCurrencySummary>();
+  for (const row of days) {
+    const current = currencies.get(row.currency);
+    currencies.set(row.currency, {
+      currency: row.currency,
+      capturedAmountMinor: (
+        BigInt(current?.capturedAmountMinor ?? "0") +
+        BigInt(row.capturedAmountMinor)
+      ).toString(),
+      refundedAmountMinor: (
+        BigInt(current?.refundedAmountMinor ?? "0") +
+        BigInt(row.refundedAmountMinor)
+      ).toString(),
+      capturedOrders: (current?.capturedOrders ?? 0) + row.capturedOrders,
+      refundedOrders: (current?.refundedOrders ?? 0) + row.refundedOrders,
+      partiallyRefundedOrders:
+        (current?.partiallyRefundedOrders ?? 0) + row.partiallyRefundedOrders,
+    });
+  }
+  return [...currencies.values()].sort((a, b) =>
+    a.currency.localeCompare(b.currency),
+  );
+};
 
 export interface AdminNotificationItem {
   readonly id: string;
@@ -377,8 +473,27 @@ export interface AdminOperationsRepository {
   listFraudReviews(
     input: AdminRepositoryListInput,
   ): Promise<AdminOperationsPage<AdminFraudReviewSummary>>;
+  fraudReviewMetrics(): Promise<AdminFraudReviewMetrics>;
+  fraudReviewTrend(asOf: Date): Promise<readonly AdminFraudReviewDay[]>;
+  findFraudReview(reviewId: string): Promise<AdminFraudReviewSummary | null>;
+  listFraudReviewHistory(
+    orderId: string,
+    reviewId: string,
+  ): Promise<readonly AdminFraudReviewHistoryEntry[]>;
   listOperationsControls(): Promise<readonly AdminOperationsControlSummary[]>;
   financeSummary(): Promise<readonly AdminFinanceCurrencySummary[]>;
+  reportAggregates(
+    range: AdminFinanceDateRange,
+    areas: readonly AdminReportArea[],
+    detail: boolean,
+  ): Promise<readonly AdminReportAggregate[]>;
+  reportRecords(
+    area: AdminReportArea,
+    kind: string,
+    range: AdminFinanceDateRange,
+    after?: AdminReadCursor,
+  ): Promise<AdminReportRecords>;
+  financeActivity(range: AdminFinanceDateRange): Promise<AdminFinanceActivity>;
 }
 
 export interface AdminOperationsControlMutationPort {
@@ -393,11 +508,29 @@ export interface AdminOperationsControlMutationPort {
   }): Promise<ChangeOperationsControlResult>;
 }
 
+export interface AdminSupportActor {
+  readonly adminId: string;
+  readonly displayName: string;
+  readonly employeeNumber: string | null;
+}
+
+export type AdminSupportCaseDetail = OperatorSupportCaseDetail & {
+  readonly operators?: readonly AdminSupportActor[];
+};
+
 export interface AdminSupportOperationsPort {
+  create(input: {
+    readonly principal: AdminPrincipal;
+    readonly correlationId: CorrelationId;
+    readonly category: SupportCaseCategory;
+    readonly priority: SupportCasePriority;
+    readonly message: string;
+    readonly orderId: OrderId | null;
+  }): Promise<OperatorSupportCaseResult>;
   detail(input: {
     readonly principal: AdminPrincipal;
     readonly caseId: string;
-  }): Promise<OperatorSupportCaseDetail | null>;
+  }): Promise<AdminSupportCaseDetail | null>;
   addNote(input: {
     readonly principal: AdminPrincipal;
     readonly caseId: string;
@@ -730,14 +863,55 @@ export class AdminOperationsService {
     );
   }
 
-  public listFraudReviews(
+  public async listFraudReviews(
     principal: AdminPrincipal,
     query: AdminListQuery,
     correlationId: CorrelationId,
   ) {
-    return this.list("fraud", principal, query, correlationId, (input) =>
-      this.repository.listFraudReviews(input),
+    const page = await this.list(
+      "fraud",
+      principal,
+      query,
+      correlationId,
+      (input) => this.repository.listFraudReviews(input),
     );
+    const [metrics, trend] = await Promise.all([
+      this.fraudReviewMetrics(principal),
+      this.repository.fraudReviewTrend(this.now()),
+    ]);
+    return { ...page, metrics, trend };
+  }
+
+  public async fraudReviewMetrics(
+    principal: AdminPrincipal,
+  ): Promise<AdminFraudReviewMetrics> {
+    this.require(principal, "FRAUD_REVIEW_VIEW");
+    return this.repository.fraudReviewMetrics();
+  }
+
+  public async fraudReviewDetail(
+    principal: AdminPrincipal,
+    reviewId: string,
+    correlationId: CorrelationId,
+  ): Promise<AdminFraudReviewDetail | null> {
+    this.require(principal, "FRAUD_REVIEW_VIEW");
+    if (!isUuid(reviewId))
+      throw new AdminAccessError("ADMIN_RESOURCE_UNAVAILABLE");
+    const review = await this.repository.findFraudReview(reviewId);
+    const history = review
+      ? await this.repository.listFraudReviewHistory(
+          review.orderId,
+          review.reviewId,
+        )
+      : [];
+    await this.auditRead(
+      principal,
+      correlationId,
+      "ADMIN_FRAUD_DETAIL_VIEWED",
+      review ? 1 : 0,
+      review ? { id: review.reviewId, type: "FRAUD_RISK" } : undefined,
+    );
+    return review ? { review, history } : null;
   }
 
   public async controls(
@@ -785,6 +959,19 @@ export class AdminOperationsService {
     return detail;
   }
 
+  public async createSupportCase(
+    principal: AdminPrincipal,
+    input: Omit<
+      Parameters<AdminSupportOperationsPort["create"]>[0],
+      "principal"
+    >,
+  ) {
+    this.require(principal, "SUPPORT_MANAGE");
+    if (!this.supportOperations)
+      throw new AdminAccessError("ADMIN_RESOURCE_UNAVAILABLE");
+    return this.supportOperations.create({ ...input, principal });
+  }
+
   public async addSupportNote(
     principal: AdminPrincipal,
     input: Omit<
@@ -827,31 +1014,127 @@ export class AdminOperationsService {
   public async finance(
     principal: AdminPrincipal,
     correlationId: CorrelationId,
-  ) {
+    query = new URLSearchParams(),
+  ): Promise<AdminFinanceWorkspace> {
     this.require(principal, "FINANCE_VIEW");
-    const result = await this.repository.financeSummary();
+    const period = resolveAdminFinancePeriod(query, this.now());
+    const [activity, previous] = await Promise.all([
+      period.range ? this.repository.financeActivity(period.range) : null,
+      period.previous ? this.repository.financeActivity(period.previous) : null,
+    ]);
+    const totals = activity
+      ? sumFinanceDays(activity.daily)
+      : await this.repository.financeSummary();
     await this.auditRead(
       principal,
       correlationId,
       "ADMIN_FINANCE_VIEWED",
-      result.length,
+      totals.length,
     );
-    return result;
+    return {
+      period,
+      totals,
+      activity,
+      previousTotals: previous ? sumFinanceDays(previous.daily) : [],
+    };
+  }
+
+  public async exportFinance(
+    principal: AdminPrincipal,
+    correlationId: CorrelationId,
+    query: URLSearchParams,
+  ): Promise<readonly AdminFinanceDailySummary[]> {
+    this.require(principal, "FINANCE_VIEW");
+    const { range } = resolveAdminFinancePeriod(query, this.now());
+    if (!range) throw new AdminAccessError("ADMIN_INPUT_INVALID");
+    const result = await this.repository.financeActivity(range);
+    await this.auditRead(
+      principal,
+      correlationId,
+      "ADMIN_FINANCE_EXPORTED",
+      result.daily.length,
+    );
+    return result.daily;
   }
 
   public async reports(
     principal: AdminPrincipal,
     correlationId: CorrelationId,
-  ) {
+    query: URLSearchParams,
+    exportPdf = false,
+  ): Promise<AdminReportsWorkspace> {
     this.require(principal, "REPORT_VIEW");
-    const result = await this.repository.financeSummary();
+    const selection = resolveAdminReportSelection(
+      principal,
+      query,
+      this.now(),
+      exportPdf,
+    );
+    const { range, areas, previous } = selection;
+    const [current, comparison] = await Promise.all([
+      this.repository.reportAggregates(range, areas, true),
+      previous ? this.repository.reportAggregates(previous, areas, false) : [],
+    ]);
     await this.auditRead(
       principal,
       correlationId,
-      "ADMIN_REPORTS_VIEWED",
-      result.length,
+      exportPdf ? "ADMIN_REPORTS_EXPORTED" : "ADMIN_REPORTS_VIEWED",
+      current.filter((row) => row.bucket === "total").length,
     );
-    return result;
+    return { ...selection, current, comparison };
+  }
+
+  public async reportRecords(
+    principal: AdminPrincipal,
+    correlationId: CorrelationId,
+    selection: AdminReportsWorkspace,
+    kind: string,
+    cursor?: string,
+  ): Promise<AdminReportRecords> {
+    this.require(principal, "REPORT_VIEW");
+    const area = selection.area;
+    if (area === "overview") throw new AdminAccessError("ADMIN_INPUT_INVALID");
+    this.require(principal, adminReportAreas[area]);
+    const fingerprint = createHash("sha256")
+      .update(
+        JSON.stringify({
+          section: "report-records",
+          area,
+          kind,
+          ...selection.range,
+        }),
+      )
+      .digest("hex");
+    const after = cursor
+      ? decodeCursor(cursor, fingerprint, this.cursorSecret)
+      : undefined;
+    const result = await this.repository.reportRecords(
+      area,
+      kind,
+      selection.range,
+      after,
+    );
+    const records = result.records.slice(0, 25);
+    const last = records.at(-1);
+    await this.auditRead(
+      principal,
+      correlationId,
+      "ADMIN_REPORT_RECORDS_VIEWED",
+      records.length,
+    );
+    return {
+      ...result,
+      records,
+      ...(last && result.records.length > records.length
+        ? {
+            nextCursorValue: encodeCursor(
+              { id: last.id, sortValue: last.date },
+              fingerprint,
+              this.cursorSecret,
+            ),
+          }
+        : {}),
+    };
   }
 
   public async notifications(
@@ -888,8 +1171,8 @@ export class AdminOperationsService {
       items.push(
         ...fraud.items.map((item) => ({
           category: "FRAUD" as const,
-          detail: `Bestellung ${item.orderId}`,
-          href: "/admin/fraud",
+          detail: `Bestellung ${item.orderReference}`,
+          href: `/admin/fraud/${encodeURIComponent(item.reviewId)}`,
           id: `fraud:${item.reviewId}`,
           occurredAt: item.openedAt,
           title: "Manuelle Betrugsprüfung erforderlich",
@@ -987,12 +1270,16 @@ export class AdminOperationsService {
     correlationId: CorrelationId,
     action: string,
     resultCount: number,
+    entity: AuditEvent["entity"] = {
+      id: "admin-operations",
+      type: "ADMIN_PORTAL",
+    },
   ): Promise<void> {
     await this.audit.append(
       validateAuditEvent({
         actor: { id: principal.adminId, type: "ADMIN" },
         correlationId,
-        entity: { id: "admin-operations", type: "ADMIN_PORTAL" },
+        entity,
         environment: this.environment,
         eventType: "ADMIN_ACTION",
         metadata: { action, resultCount },

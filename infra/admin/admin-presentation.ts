@@ -7,6 +7,7 @@ import {
   type AdminRole,
   type AdminStaffSummary,
   type AuditOutcome,
+  type FraudRiskReasonCode,
   type FulfillmentDeliveryState,
   type FulfillmentRetrievalState,
   type FulfillmentStatus,
@@ -184,6 +185,7 @@ export const adminAuditEventTypeLabels = {
   AUDIT_QUERY_DENIED: "Audit-Abfrage abgelehnt",
   AUDIT_QUERY_EXECUTED: "Audit-Abfrage ausgeführt",
   AUTH_SECURITY_EVENT: "Anmelde- und Sicherheitsereignis",
+  FRAUD_MANUAL_REVIEW_RESOLVED: "Betrugsprüfung entschieden",
   HEALTH: "Systemzustand",
   KEY_ACCESS_DENIED: "Produktschlüsselzugriff abgelehnt",
   KEY_RETIRED: "Produktschlüssel stillgelegt",
@@ -199,6 +201,8 @@ export const adminAuditEventTypeLabels = {
 } as const satisfies Readonly<Record<FixedAuditEventType, string>>;
 
 export const knownAdminAuditCodes = [
+  "FRAUD_REVIEW_APPROVED",
+  "FRAUD_REVIEW_REJECTED",
   "ADMIN_ACCESS_DENIED",
   "ADMIN_AUDIT_VIEWED",
   "ADMIN_AUTHENTICATED",
@@ -206,7 +210,10 @@ export const knownAdminAuditCodes = [
   "ADMIN_CUSTOMER_DETAIL_VIEWED",
   "ADMIN_CUSTOMERS_VIEWED",
   "ADMIN_FINANCE_VIEWED",
+  "ADMIN_FINANCE_EXPORTED",
   "ADMIN_FRAUD_VIEWED",
+  "ADMIN_FRAUD_DETAIL_VIEWED",
+  "ADMIN_FRAUD_ORDER_CONTEXT_VIEWED",
   "ADMIN_INPUT_INVALID",
   "ADMIN_KEY_NOT_AVAILABLE",
   "ADMIN_KEY_REVEAL_DENIED",
@@ -228,13 +235,24 @@ export const knownAdminAuditCodes = [
   "ADMIN_PROMOTION_PRODUCT_REMOVED",
   "ADMIN_PROMOTION_UPDATED",
   "ADMIN_ROLE_CHANGED",
+  "ADMIN_ROLE_ASSIGNMENT_DENIED",
+  "ADMIN_PASSWORD_AUTHENTICATED",
   "ADMIN_PRODUCTS_VIEWED",
   "ADMIN_REPORTS_VIEWED",
+  "ADMIN_REPORTS_EXPORTED",
+  "ADMIN_REPORT_RECORDS_VIEWED",
   "ADMIN_SELF_DISABLE_DENIED",
   "ADMIN_SELF_ESCALATION_DENIED",
   "ADMIN_SESSION_INVALID",
   "ADMIN_SESSION_UNAVAILABLE",
   "ADMIN_STAFF_CREATED",
+  "ADMIN_STAFF_PROFILE_UPDATED",
+  "ADMIN_STAFF_PROFILE_PROTECTED",
+  "ADMIN_STAFF_DELETED",
+  "ADMIN_STAFF_DELETE_DENIED",
+  "ADMIN_PASSWORD_RESET_REQUESTED",
+  "ADMIN_PASSWORD_RESET_DELIVERY_FAILED",
+  "ADMIN_PASSWORD_RESET_COMPLETED",
   "ADMIN_STAFF_DETAIL_VIEWED",
   "ADMIN_STAFF_DISABLED",
   "ADMIN_STAFF_ENABLED",
@@ -248,6 +266,8 @@ export const knownAdminAuditCodes = [
 type KnownAdminAuditCode = (typeof knownAdminAuditCodes)[number];
 
 export const adminAuditCodeLabels = {
+  FRAUD_REVIEW_APPROVED: "Betrugsprüfung freigegeben",
+  FRAUD_REVIEW_REJECTED: "Betrugsprüfung abgelehnt",
   ADMIN_ACCESS_DENIED: "Admin-Zugriff abgelehnt",
   ADMIN_AUDIT_VIEWED: "Audit-Protokoll aufgerufen",
   ADMIN_AUTHENTICATED: "Admin-Anmeldung erfolgreich",
@@ -255,7 +275,11 @@ export const adminAuditCodeLabels = {
   ADMIN_CUSTOMER_DETAIL_VIEWED: "Kundendetail aufgerufen",
   ADMIN_CUSTOMERS_VIEWED: "Kundenliste aufgerufen",
   ADMIN_FINANCE_VIEWED: "Finanzübersicht aufgerufen",
+  ADMIN_FINANCE_EXPORTED: "Finanzübersicht exportiert",
   ADMIN_FRAUD_VIEWED: "Betrugsprüfungen aufgerufen",
+  ADMIN_FRAUD_DETAIL_VIEWED: "Betrugsprüfung im Detail aufgerufen",
+  ADMIN_FRAUD_ORDER_CONTEXT_VIEWED:
+    "Bestellkontext zur Betrugsprüfung aufgerufen",
   ADMIN_INPUT_INVALID: "Ungültige Admin-Eingabe",
   ADMIN_KEY_NOT_AVAILABLE: "Produktschlüssel nicht verfügbar",
   ADMIN_KEY_REVEAL_DENIED: "Produktschlüsselzugriff abgelehnt",
@@ -277,13 +301,26 @@ export const adminAuditCodeLabels = {
   ADMIN_PROMOTION_PRODUCT_REMOVED: "Kampagnenprodukt entfernt",
   ADMIN_PROMOTION_UPDATED: "Kampagne geändert",
   ADMIN_ROLE_CHANGED: "Mitarbeiterrolle geändert",
+  ADMIN_ROLE_ASSIGNMENT_DENIED: "Rollenzuweisung abgelehnt",
+  ADMIN_PASSWORD_AUTHENTICATED: "Passwortanmeldung erfolgreich",
   ADMIN_PRODUCTS_VIEWED: "Produktkatalog aufgerufen",
   ADMIN_REPORTS_VIEWED: "Berichte aufgerufen",
+  ADMIN_REPORTS_EXPORTED: "Bericht als PDF exportiert",
+  ADMIN_REPORT_RECORDS_VIEWED: "Berichtsdatensätze aufgerufen",
   ADMIN_SELF_DISABLE_DENIED: "Eigene Deaktivierung abgelehnt",
   ADMIN_SELF_ESCALATION_DENIED: "Eigene Rechteausweitung abgelehnt",
   ADMIN_SESSION_INVALID: "Admin-Sitzung ungültig",
   ADMIN_SESSION_UNAVAILABLE: "Admin-Sitzung nicht verfügbar",
   ADMIN_STAFF_CREATED: "Mitarbeiter angelegt",
+  ADMIN_STAFF_PROFILE_UPDATED: "Mitarbeiter-Stammdaten geändert",
+  ADMIN_STAFF_PROFILE_PROTECTED:
+    "Änderung einer geschützten Anmeldekennung abgelehnt",
+  ADMIN_STAFF_DELETED: "Deaktivierten Mitarbeiter gelöscht",
+  ADMIN_STAFF_DELETE_DENIED: "Löschen eines Mitarbeiters abgelehnt",
+  ADMIN_PASSWORD_RESET_REQUESTED: "Kennwort-Link angefordert",
+  ADMIN_PASSWORD_RESET_DELIVERY_FAILED:
+    "Versand des Kennwort-Links fehlgeschlagen",
+  ADMIN_PASSWORD_RESET_COMPLETED: "Kennwort neu vergeben",
   ADMIN_STAFF_DETAIL_VIEWED: "Mitarbeiterdetails aufgerufen",
   ADMIN_STAFF_DISABLED: "Mitarbeiter deaktiviert",
   ADMIN_STAFF_ENABLED: "Mitarbeiter reaktiviert",
@@ -422,10 +459,41 @@ export const adminAuditCodeLabel = (code: string): string => {
     : "Unbekannter Vorgang";
 };
 
+const fraudReasonCategories = {
+  RISK_POLICY_ALLOW: null,
+  PAYMENT_NOT_CONFIRMED: "Zahlungsprüfung",
+  ORDER_STATE_INVALID: "Bestellprüfung",
+  INVALID_ORDER_AMOUNT: "Bestellprüfung",
+  CURRENCY_UNSUPPORTED: "Bestellprüfung",
+  CUSTOMER_UNVERIFIED: "Kontoprüfung",
+  MANUAL_REVIEW_POLICY_MATCH: "Manuelle Prüfung erforderlich",
+  RISK_RULE_EXCEPTION: "Prüfdaten nicht verlässlich verfügbar",
+  RISK_FACTS_UNAVAILABLE: "Prüfdaten nicht verlässlich verfügbar",
+  VELOCITY_ORDER_COUNT_REVIEW: "Bestellmuster",
+  VELOCITY_ORDER_COUNT_DENY: "Bestellmuster",
+  VELOCITY_AMOUNT_REVIEW: "Bestellmuster",
+  VELOCITY_AMOUNT_DENY: "Bestellmuster",
+  VELOCITY_SIGNAL_UNAVAILABLE: "Prüfdaten nicht verlässlich verfügbar",
+  VELOCITY_TIMESTAMP_ANOMALY: "Prüfdaten nicht verlässlich verfügbar",
+} as const satisfies Readonly<Record<FraudRiskReasonCode, string | null>>;
+
+export const adminFraudReasonLabels = (
+  codes: readonly string[],
+): readonly string[] => {
+  const categories = new Set<string>();
+  for (const code of codes) {
+    if (!hasOwn(fraudReasonCategories, code)) continue;
+    const category = fraudReasonCategories[code];
+    if (category) categories.add(category);
+  }
+  return [...categories];
+};
+
 export const adminEntityTypeLabel = (entityType: string): string => {
   if (entityType === "ADMIN_IDENTITY") return "Mitarbeiter";
   if (entityType === "ADMIN_PORTAL") return "Admin-Bereich";
   if (entityType === "ORDER") return "Bestellung";
+  if (entityType === "FRAUD_RISK") return "Risikoprüfung";
   return "Objekt";
 };
 

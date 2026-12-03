@@ -63,6 +63,10 @@ export interface StagingStorefrontBridgeOptions {
   readonly guestOrderClaim: StagingGuestOrderClaimPort;
   readonly promotions?: Pick<PromotionRepository, "quote">;
   readonly supportService?: SupportCaseService;
+  readonly sendSupportConfirmation?: (
+    recipient: CustomerId,
+    caseId: string,
+  ) => Promise<{ readonly status: "ACCEPTED" | "FAILED" }>;
   readonly sharedSecret: string;
   readonly allowedOrigin: string;
   readonly identityMappings: ReadonlyMap<string, CustomerId>;
@@ -287,12 +291,22 @@ export class StagingStorefrontBridge {
           correlationId: requestCorrelationId,
           principal,
         });
-        return result.status === "CREATED"
-          ? respond(201, { case: result.detail.case, status: "CREATED" })
-          : respond(
-              result.code === "RESOURCE_NOT_AVAILABLE" ? 404 : 400,
-              unavailable(),
-            );
+        if (result.status !== "CREATED")
+          return respond(
+            result.code === "RESOURCE_NOT_AVAILABLE" ? 404 : 400,
+            unavailable(),
+          );
+        const delivery = await this.options
+          .sendSupportConfirmation?.(
+            principal.customerId,
+            result.detail.case.id,
+          )
+          .catch(() => ({ status: "FAILED" as const }));
+        return respond(201, {
+          case: result.detail.case,
+          emailAccepted: delivery?.status === "ACCEPTED",
+          status: "CREATED",
+        });
       }
       return respond(404, unavailable());
     }

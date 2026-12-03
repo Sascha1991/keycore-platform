@@ -3,19 +3,24 @@
 .keyrano-product-facts dt { opacity: 0.75; }
 .keyrano-product-facts dd { font-weight: 700; margin: 4px 0 0; overflow-wrap: anywhere; }
 .keyrano-account { max-width: 980px; width: 100%; }
-.keyrano-reveal-page { background: var(--wp--preset--color--base, #f7f8fa); color: var(--wp--preset--color--contrast, #17202a); }
-.keyrano-reveal { background: var(--wp--preset--color--base, #fff); border: 1px solid currentColor; margin: 8vh auto; max-width: 680px; padding: 32px; }
-.keyrano-revealed-value { background: var(--wp--preset--color--contrast, #111820); color: var(--wp--preset--color--base, #fff); display: block; margin: 18px 0; overflow-wrap: anywhere; padding: 18px; }
+.keyrano-reveal-page { background: #0c0b12; color: #f7f5ff; color-scheme: dark; }
+.keyrano-reveal { background: #15131c; border: 1px solid #2d2938; border-radius: 8px; box-sizing: border-box; margin: 8vh auto; max-width: 680px; padding: 24px; width: calc(100% - 32px); }
+.keyrano-revealed-value { background: #0f0e15; color: #f7f5ff; display: block; margin: 18px 0; overflow-wrap: anywhere; padding: 18px; }
+.keyrano-reveal a { color: #c4b5fd; }
 
-body.woocommerce-account:has(.keyrano-account-surface),
-body.woocommerce-account:has(.keyrano-account-surface) .wp-site-blocks,
-body.woocommerce-account:has(.keyrano-account-surface) main {
+body.woocommerce-account,
+body.woocommerce-account .wp-site-blocks,
+body.woocommerce-account main {
   background: #0c0b12;
   color: #f7f5ff;
 }
-body.woocommerce-account:has(.keyrano-account-surface) .woocommerce,
-body.woocommerce-account:has(.keyrano-account-surface) .woocommerce-MyAccount-content { min-width: 0; }
-body.woocommerce-account:has(.keyrano-account-surface) .woocommerce-MyAccount-navigation ul {
+body.woocommerce-account .woocommerce {
+  color-scheme: dark;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+body.woocommerce-account .woocommerce-MyAccount-content { min-width: 0; }
+body.woocommerce-account .woocommerce-MyAccount-navigation ul {
   background: #15131c;
   border: 1px solid #2d2938;
   border-radius: 16px;
@@ -24,7 +29,7 @@ body.woocommerce-account:has(.keyrano-account-surface) .woocommerce-MyAccount-na
   overflow: hidden;
   padding: 8px;
 }
-body.woocommerce-account:has(.keyrano-account-surface) .woocommerce-MyAccount-navigation a {
+body.woocommerce-account .woocommerce .woocommerce-MyAccount-navigation a {
   border-radius: 8px;
   color: #b9b5c5;
   display: block;
@@ -32,15 +37,62 @@ body.woocommerce-account:has(.keyrano-account-surface) .woocommerce-MyAccount-na
   padding: 11px 13px;
   text-decoration: none;
 }
-body.woocommerce-account:has(.keyrano-account-surface) .woocommerce-MyAccount-navigation a:hover,
-body.woocommerce-account:has(.keyrano-account-surface) .woocommerce-MyAccount-navigation a:focus-visible,
-body.woocommerce-account:has(.keyrano-account-surface) .woocommerce-MyAccount-navigation .is-active a {
+body.woocommerce-account .woocommerce .woocommerce-MyAccount-navigation a:hover,
+body.woocommerce-account .woocommerce .woocommerce-MyAccount-navigation a:focus-visible,
+body.woocommerce-account .woocommerce .woocommerce-MyAccount-navigation .is-active a {
   background: #24202f;
   color: #f7f5ff;
 }
-body.woocommerce-account:has(.keyrano-account-surface) .woocommerce-MyAccount-navigation .is-active a {
+body.woocommerce-account .woocommerce-MyAccount-navigation .is-active a {
   box-shadow: inset 3px 0 #8b5cf6;
 }
+body.woocommerce-account .woocommerce a:where(:not(.button, .keyrano-button)) { color: #c4b5fd; }
+body.woocommerce-account .woocommerce h2,
+body.woocommerce-account .woocommerce h3,
+body.woocommerce-account .woocommerce legend { color: #f7f5ff; }
+body.woocommerce-account .woocommerce :is(.woocommerce-form, .lost_reset_password, form:has(.woocommerce-address-fields)),
+body.woocommerce-account .woocommerce :is(.woocommerce-Address, .woocommerce-customer-details address, table.shop_table) {
+  background: #15131c;
+  border: 1px solid #2d2938;
+  border-radius: 8px;
+  box-sizing: border-box;
+  color: #f7f5ff;
+}
+body.woocommerce-account .woocommerce :is(.woocommerce-form, .lost_reset_password, form:has(.woocommerce-address-fields), .woocommerce-Address, .woocommerce-customer-details address) {
+  padding: clamp(16px, 3%, 28px);
+}
+body.woocommerce-account .woocommerce table.shop_table :is(td, th) { background: transparent; border-color: #3a3449; color: #f7f5ff; }
+body.woocommerce-account .woocommerce :is(.input-text, select) {
+  background: #0f0e15;
+  border: 1px solid #3a3449;
+  border-radius: 8px;
+  box-sizing: border-box;
+  color: #f7f5ff;
+  min-width: 0;
+  min-height: 44px;
+  padding: 9px 12px;
+}
+body.woocommerce-account .woocommerce :is(.input-text, select, a, .button):focus-visible {
+  outline: 2px solid #bba2ff;
+  outline-offset: 3px;
+}
+body.woocommerce-account .woocommerce .button:not(.keyrano-button) {
+  background: #7045c4;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  color: #fff;
+  text-decoration: none;
+}
+body.woocommerce-account .woocommerce .button:not(.keyrano-button):hover { background: #5d36a6; }
+body.woocommerce-account .select2-dropdown,
+body.woocommerce-account .select2-container--default .select2-selection--single {
+  background: #0f0e15;
+  border-color: #3a3449;
+  color: #f7f5ff;
+}
+body.woocommerce-account .select2-container--default .select2-selection--single .select2-selection__rendered { color: #f7f5ff; }
+body.woocommerce-account .select2-container--default .select2-results__option[aria-selected="true"],
+body.woocommerce-account .select2-container--default .select2-results__option[data-selected="true"] { background: #24202f; color: #f7f5ff; }
 .keyrano-account-surface,
 .keyrano-account-surface * { box-sizing: border-box; }
 .keyrano-account-surface { color: #f7f5ff; }
@@ -283,17 +335,17 @@ body.woocommerce-account:has(.keyrano-account-surface) .woocommerce-EditAccountF
 }
 body.woocommerce-account:has(.keyrano-account-surface) .woocommerce-EditAccountForm .password-input { width: 100%; }
 body.woocommerce-account:has(.keyrano-account-surface) .woocommerce-EditAccountForm .show-password-input { color: #a78bfa; }
-body.woocommerce-account:has(.keyrano-account-surface) .woocommerce-error,
-body.woocommerce-account:has(.keyrano-account-surface) .woocommerce-message,
-body.woocommerce-account:has(.keyrano-account-surface) .woocommerce-info {
+body.woocommerce-account .woocommerce-error,
+body.woocommerce-account .woocommerce-message,
+body.woocommerce-account .woocommerce-info {
   background: #15131c;
   border: 1px solid #2d2938;
   border-left: 4px solid #8b5cf6;
   border-radius: 12px;
   color: #f7f5ff;
 }
-body.woocommerce-account:has(.keyrano-account-surface) .woocommerce-error { border-left-color: #ef6a73; }
-body.woocommerce-account:has(.keyrano-account-surface) .woocommerce-message { border-left-color: #54c792; }
+body.woocommerce-account .woocommerce-error { border-left-color: #ef6a73; }
+body.woocommerce-account .woocommerce-message { border-left-color: #54c792; }
 .keyrano-order-summary {
   background: #15131c;
   border: 1px solid #2d2938;
@@ -481,7 +533,7 @@ footer:has(.keyrano-footer-columns) figure img { height: auto; max-width: min(10
 
 @media (max-width: 720px) {
   .keyrano-product-facts { grid-template-columns: 1fr; }
-  body.woocommerce-account:has(.keyrano-account-surface) .woocommerce-MyAccount-navigation ul {
+  body.woocommerce-account .woocommerce-MyAccount-navigation ul {
     display: grid;
     gap: 4px;
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -553,6 +605,7 @@ footer:has(.keyrano-footer-columns) figure img { height: auto; max-width: min(10
 .keyrano-support-case { align-items: center; background: #15131c; border: 1px solid #2d2938; border-radius: 10px; display: grid; gap: 18px; grid-template-columns: minmax(0, 1fr) auto auto; padding: 18px; }
 .keyrano-support-case > div { display: grid; gap: 5px; min-width: 0; }
 .keyrano-support-case > div span { color: #aaa5b5; font-size: 14px; }
+.keyrano-support-reference { overflow-wrap: anywhere; }
 .keyrano-support-messages { display: grid; gap: 14px; list-style: none; margin: 0 0 24px; padding: 0; }
 .keyrano-support-messages li { background: #15131c; border: 1px solid #2d2938; border-left: 4px solid #7c3aed; border-radius: 10px; padding: 18px; }
 .keyrano-support-messages header { display: flex; justify-content: space-between; gap: 16px; color: #aaa5b5; font-size: 14px; }

@@ -14,6 +14,7 @@ import {
 import { AdminHttpController } from "../infra/admin/admin-http.js";
 import { AdminOperationsControlMutation } from "../infra/admin/admin-operations-control.js";
 import { AdminSupportOperations } from "../infra/admin/admin-support-operations.js";
+import { PostgresStagingFraudDecisions } from "../infra/admin/staging-fraud-decisions.js";
 import {
   PostgresTransactionBoundary,
   createPostgresPool,
@@ -89,6 +90,7 @@ const delayedFulfillment =
         syntheticKey: required("KEYRANO_STAGING_SYNTHETIC_KEY"),
       })
     : undefined;
+const staffRepository = new PostgresAdminStaffRepository(database);
 const controller = new AdminHttpController(
   new AdminAuthenticationService(
     new PostgresAdminSessionRepository(database),
@@ -115,7 +117,7 @@ const controller = new AdminHttpController(
     "STAGING",
   ),
   new AdminStaffService(
-    new PostgresAdminStaffRepository(database),
+    staffRepository,
     audit,
     required("KEYRANO_STAGING_ADMIN_CURSOR_SECRET"),
     "STAGING",
@@ -141,6 +143,7 @@ const controller = new AdminHttpController(
       new PostgresSupportCaseRepository(database),
       audit,
       "STAGING",
+      (ids) => staffRepository.findSupportActors(ids),
     ),
   ),
   new AdminSupplierService(supplierMutations, audit, "STAGING"),
@@ -149,6 +152,10 @@ const controller = new AdminHttpController(
     audit,
     "STAGING",
   ),
+  preflight.status === "READY" &&
+    process.env.KEYRANO_STAGING_FRAUD_DECISIONS_ENABLED === "true"
+    ? new PostgresStagingFraudDecisions(database)
+    : undefined,
 );
 const css = await readFile(
   new URL("../apps/admin/assets/admin.css", import.meta.url),

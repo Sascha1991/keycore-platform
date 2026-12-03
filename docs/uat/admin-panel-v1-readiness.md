@@ -71,6 +71,22 @@ authoritative Human-UAT total remains 11/18 PASS; Human Acceptance remains
 `IN_REVIEW`, Human Approval remains `NOT_APPROVED`, and `SECURITY-READINESS`
 remains `NOT_APPROVED`.
 
+Category 07/13, `Support`, is `HUMAN_ACCEPTED` as of 2026-12-03. Local
+browser review covered customer and internal ticket creation, Support-ID
+confirmation and staging Mailpit delivery, search and status filters,
+customer-visible replies and internal notes, customer replies, closed-case
+history, and the staff-attributed activity timeline. An unassigned internal
+ticket was also denied on direct access from the customer account.
+The full hosted UAT-014 cross-customer scenario remains a separate acceptance
+gate. The authoritative KS-11-07 results and approvals are unchanged.
+
+Category 08/13, `Betrugsprüfung`: the local synthetic decision workflow was
+human-verified on 2026-12-03. The tester approved one isolated case and rejected
+another, and read-only reconciliation found one matching successful audit
+record per decision. Neither order moved into payment capture, procurement,
+or fulfillment. This evidence does not exercise the hosted customer-facing
+risk journey. UAT-010 and UAT-011 remain blocked at their documented boundaries.
+
 | Scenario | Post-deployment readiness   | Admin Panel V1 contribution                                                                                 | Remaining gate                                                                                          |
 | -------- | --------------------------- | ----------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
 | UAT-008  | `BLOCKED`                   | Order and supplier state are visible                                                                        | No approved synthetic ambiguous trigger, reconciliation action or customer-safe reconciliation state    |

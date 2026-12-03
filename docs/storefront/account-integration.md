@@ -33,6 +33,12 @@ purple borders prevent WooCommerce or theme defaults from turning them into
 low-contrast light surfaces; status values and empty-state behavior remain
 unchanged.
 
+The shared KeyRaNo account stylesheet also covers WooCommerce's native
+dashboard, order history, downloads, address and sign-in forms. It is not
+conditional on a KeyRaNo-specific content block. Standalone claim, support,
+invoice-failure and key-access responses load the same stylesheet without
+theme scripts or third-party assets.
+
 The guest-claim form intentionally remains non-mutating. Connecting the
 one-time, verified-same-email claim handler requires a dedicated browser adapter;
 order ID or email alone will not be accepted merely to make the shell functional.

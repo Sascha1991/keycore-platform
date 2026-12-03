@@ -422,11 +422,41 @@ class MemoryRepository implements AdminOperationsRepository {
   public async listFraudReviews() {
     return { items: [] };
   }
+  public async fraudReviewMetrics() {
+    return {
+      total: 0,
+      open: 0,
+      approved: 0,
+      rejected: 0,
+      cancelled: 0,
+      oldestOpenAt: null,
+      decisionSampleSize: 0,
+      averageDecisionSeconds: null,
+    };
+  }
+  public async findFraudReview() {
+    return null;
+  }
+  public async listFraudReviewHistory() {
+    return [];
+  }
+  public async fraudReviewTrend() {
+    return [];
+  }
   public async listOperationsControls() {
     return [];
   }
   public async financeSummary() {
     return [];
+  }
+  public async financeActivity() {
+    return { daily: [], recent: [] };
+  }
+  public async reportAggregates() {
+    return [];
+  }
+  public async reportRecords() {
+    return { columns: [], records: [] };
   }
 }
 

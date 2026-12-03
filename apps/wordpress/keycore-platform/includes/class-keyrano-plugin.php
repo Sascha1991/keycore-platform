@@ -55,13 +55,18 @@ final class Plugin
 
     public static function assets(): void
     {
-        $asset_path = KEYRANO_PLUGIN_DIR . '/assets/keyrano.css';
         wp_enqueue_style(
             'keyrano-storefront',
             plugins_url('assets/keyrano.css', KEYRANO_PLUGIN_FILE),
             [],
-            is_file($asset_path) ? (string) filemtime($asset_path) : KEYCORE_PLATFORM_VERSION
+            self::style_version()
         );
+    }
+
+    public static function style_version(): string
+    {
+        $asset_path = KEYRANO_PLUGIN_DIR . '/assets/keyrano.css';
+        return is_file($asset_path) ? (string) filemtime($asset_path) : KEYCORE_PLATFORM_VERSION;
     }
 
     public static function status_label(string $status): string
@@ -110,6 +115,11 @@ final class Plugin
             return 'pending';
         }
         return 'neutral';
+    }
+
+    public static function support_reference(string $case_id): string
+    {
+        return substr($case_id, 0, 13);
     }
 
     public static function support_label(string $value): string
