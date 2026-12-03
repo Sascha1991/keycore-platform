@@ -32,6 +32,7 @@ import { DevelopmentKeyManagementProvider } from "../key-management/development-
 import { InMemoryEncryptedKeyRepository } from "../vault/in-memory-encrypted-key-repository.js";
 import {
   StagingStorefrontBridge,
+  type StagingStorefrontBridgeOptions,
   type StagingGuestOrderClaimPort,
   type StagingStorefrontRequest,
 } from "./staging-browser-adapter.js";
@@ -83,6 +84,9 @@ export interface StagingStorefrontRuntimeDependencies {
   readonly guestOrderClaim?: StagingGuestOrderClaimPort;
   readonly invoiceDocumentProvider?: CustomerInvoiceDocumentProvider;
   readonly supportRepository?: SupportCaseRepository;
+  readonly sendSupportConfirmation?: NonNullable<
+    StagingStorefrontBridgeOptions["sendSupportConfirmation"]
+  >;
   readonly promotions?: Pick<PromotionRepository, "quote">;
 }
 
@@ -197,6 +201,9 @@ export const createStagingStorefrontRuntime = async (
         ],
       ]),
       sharedSecret: config.sharedSecret,
+      ...(dependencies.sendSupportConfirmation
+        ? { sendSupportConfirmation: dependencies.sendSupportConfirmation }
+        : {}),
       ...(dependencies.supportRepository
         ? {
             supportService: new SupportCaseService({

@@ -112,6 +112,11 @@ final class Plugin
         return 'neutral';
     }
 
+    public static function support_reference(string $case_id): string
+    {
+        return substr($case_id, 0, 13);
+    }
+
     public static function support_label(string $value): string
     {
         $labels = [

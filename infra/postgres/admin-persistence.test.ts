@@ -26,6 +26,73 @@ const hmacMaterial = [
 ].join("-");
 
 describePostgres("secure admin PostgreSQL persistence", () => {
+  it("reserves 1001 for the staging owner and allocates staff IDs from 1002", async () => {
+    const database = await initDatabase();
+    try {
+      const ownerId = randomUUID();
+      await database.query(
+        `INSERT INTO admin_identities(id, provider, provider_subject, display_name, status, created_at, updated_at)
+         VALUES ($1, 'STAGING_SYNTHETIC', 'keyrano-staging-project-owner', 'Staging Project Owner', 'ACTIVE', $2, $2)`,
+        [ownerId, now],
+      );
+      const repository = new PostgresAdminStaffRepository(database);
+      const staffIds = [randomUUID(), randomUUID()];
+      const context = {
+        actorId: ownerId,
+        at: now,
+        correlationId: correlationId("corr-auto-employee-number"),
+        environment: "CI" as const,
+      };
+      for (const id of staffIds) {
+        await expect(
+          repository.create(
+            {
+              adminId: id,
+              displayName: "Synthetic Staff",
+              emailNormalized: null,
+              firstName: "Synthetic",
+              lastName: "Staff",
+              role: "SUPPORT",
+            },
+            context,
+          ),
+        ).resolves.toBe("UPDATED");
+      }
+      const summaries = await repository.findSupportActors([
+        ownerId,
+        ...staffIds,
+      ]);
+      const numbers = new Map(
+        summaries.map((staff) => [staff.adminId, staff.employeeNumber]),
+      );
+      expect([ownerId, ...staffIds].map((id) => numbers.get(id))).toEqual([
+        "1001",
+        "1002",
+        "1003",
+      ]);
+      const migration = (await loadMigrations()).find(
+        ({ version }) => version === "037",
+      );
+      if (!migration) throw new Error("Missing employee-number migration");
+      await database.query(migration.downSql);
+      expect(
+        (await repository.findSupportActors([ownerId]))[0]?.employeeNumber,
+      ).toBeNull();
+      await database.query(migration.upSql);
+      const restored = await repository.findSupportActors([
+        ownerId,
+        ...staffIds,
+      ]);
+      expect(restored.map((staff) => staff.employeeNumber).sort()).toEqual([
+        "1001",
+        "1002",
+        "1003",
+      ]);
+    } finally {
+      await database.cleanup();
+    }
+  }, 30_000);
+
   it("persists only a hashed admin session and returns active roles", async () => {
     const database = await initDatabase();
     try {
@@ -199,7 +266,6 @@ describePostgres("secure admin PostgreSQL persistence", () => {
             adminId: targetId,
             displayName: "Ada Lovelace",
             emailNormalized: "ada@example.test",
-            employeeNumber: "STAFF-002",
             firstName: "Ada",
             lastName: "Lovelace",
             role: "SUPPORT",
@@ -779,22 +845,30 @@ describePostgres("secure admin PostgreSQL persistence", () => {
   it("uses one captured-payment-volume contract across dashboard and finance", async () => {
     const database = await initDatabase();
     try {
+      const { rows } = await database.query<{ order_at: Date }>(
+        "SELECT CURRENT_TIMESTAMP - INTERVAL '1 day' AS order_at",
+      );
+      const createdAt = rows[0]?.order_at;
+      if (!createdAt) throw new Error("Missing database timestamp");
       const customerId = randomUUID();
       const productId = await insertProduct(database);
       await database.query(
         `INSERT INTO keycore_customers(id, email_normalized, email_verification_state, record_version, created_at, updated_at) VALUES ($1, 'finance-customer@example.test', 'VERIFIED', 1, $2, $2)`,
-        [customerId, now],
+        [customerId, createdAt],
       );
       await insertOrder(database, productId, customerId, {
         amountMinor: 2199,
+        createdAt,
         paymentStatus: "CAPTURED",
       });
       await insertOrder(database, productId, customerId, {
         amountMinor: 3000,
+        createdAt,
         paymentStatus: "REFUNDED",
       });
       await insertOrder(database, productId, customerId, {
         amountMinor: 1500,
+        createdAt,
         paymentStatus: "PARTIALLY_REFUNDED",
       });
       const failedProductId = await insertProduct(
@@ -803,6 +877,7 @@ describePostgres("secure admin PostgreSQL persistence", () => {
       );
       await insertOrder(database, failedProductId, customerId, {
         amountMinor: 9999,
+        createdAt,
         paymentStatus: "FAILED",
       });
 
@@ -856,7 +931,6 @@ describePostgres("secure admin PostgreSQL persistence", () => {
             adminId: targetId,
             displayName: "Grace Hopper",
             emailNormalized: "grace@example.test",
-            employeeNumber: "STAFF-003",
             firstName: "Grace",
             lastName: "Hopper",
             role: "SUPPORT",
@@ -868,11 +942,10 @@ describePostgres("secure admin PostgreSQL persistence", () => {
         repository.create(
           {
             adminId: randomUUID(),
-            displayName: "Duplicate Number",
-            emailNormalized: null,
-            employeeNumber: "STAFF-003",
+            displayName: "Duplicate Email",
+            emailNormalized: "grace@example.test",
             firstName: "Duplicate",
-            lastName: "Number",
+            lastName: "Email",
             role: "SUPPORT",
           },
           context,
@@ -952,11 +1025,13 @@ const insertOrder = async (
   options: {
     readonly amountMinor?: number;
     readonly checkoutEmail?: string;
+    readonly createdAt?: Date;
     readonly paymentStatus?:
       "CAPTURED" | "FAILED" | "REFUNDED" | "PARTIALLY_REFUNDED";
   } = {},
 ): Promise<string> => {
   const amountMinor = options.amountMinor ?? 2199;
+  const createdAt = options.createdAt ?? now;
   const paymentStatus = options.paymentStatus ?? "CAPTURED";
   const refunded = paymentStatus === "REFUNDED";
   const priceLockId = randomUUID();
@@ -970,8 +1045,8 @@ const insertOrder = async (
       `source-${priceLockId}`,
       `lock-${priceLockId}`,
       `lock-fingerprint-${priceLockId}`,
-      now,
-      new Date(now.getTime() + 60_000),
+      createdAt,
+      new Date(createdAt.getTime() + 60_000),
     ],
   );
   const id = randomUUID();
@@ -997,7 +1072,7 @@ const insertOrder = async (
           : "NOT_REQUESTED",
       `order-${id}`,
       `order-fingerprint-${id}`,
-      now,
+      createdAt,
     ],
   );
   return id;

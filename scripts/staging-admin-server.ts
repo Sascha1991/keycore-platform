@@ -89,6 +89,7 @@ const delayedFulfillment =
         syntheticKey: required("KEYRANO_STAGING_SYNTHETIC_KEY"),
       })
     : undefined;
+const staffRepository = new PostgresAdminStaffRepository(database);
 const controller = new AdminHttpController(
   new AdminAuthenticationService(
     new PostgresAdminSessionRepository(database),
@@ -115,7 +116,7 @@ const controller = new AdminHttpController(
     "STAGING",
   ),
   new AdminStaffService(
-    new PostgresAdminStaffRepository(database),
+    staffRepository,
     audit,
     required("KEYRANO_STAGING_ADMIN_CURSOR_SECRET"),
     "STAGING",
@@ -141,6 +142,7 @@ const controller = new AdminHttpController(
       new PostgresSupportCaseRepository(database),
       audit,
       "STAGING",
+      (ids) => staffRepository.findSupportActors(ids),
     ),
   ),
   new AdminSupplierService(supplierMutations, audit, "STAGING"),

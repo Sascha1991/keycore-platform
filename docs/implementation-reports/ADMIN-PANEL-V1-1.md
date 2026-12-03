@@ -170,7 +170,7 @@ contract was introduced.
 | Mitarbeiter & Rollen         | `ALIGNED`: real staff lifecycle and permission actions retained in the denser layout                                                          |
 | Produkte / Katalog           | `READY_FOR_HUMAN_BROWSER_REVIEW`: global KPIs, real filters, bounded detail and semantic fallback media; no unsafe write or invented price    |
 | Rabatte & Kampagnen          | `HUMAN_ACCEPTED`: authoritative code-required Campaign management, checkout application and immutable Order evidence                          |
-| Support                      | `ALIGNED`: real cases, priorities, customer-visible/internal messages and transitions                                                         |
+| Support                      | `HUMAN_ACCEPTED`: customer and internal ticket creation, short IDs, message visibility, transitions and attributable activity                 |
 | Admin-Panel Gesamt           | `PARTIALLY_ALIGNED`: shared visual language and operational modules; deep workflows remain constrained by existing authority                  |
 | Markierte Produkt-Action-Bar | `ALIGNED`: reusable title/description/search/filter/action composition implemented                                                            |
 
@@ -271,6 +271,8 @@ the authoritative total remains 11/18 PASS.
 Category 06/13 Human browser review is `HUMAN_ACCEPTED`. This category review
 also does not add or change a KS-11-07 result; the authoritative total remains
 11/18 PASS.
+Category 07/13 Human browser review is `HUMAN_ACCEPTED` as of 2026-12-03.
+The local category acceptance does not add a KS-11-07 scenario result.
 UAT-014 and UAT-017 remain technically ready but not Human-PASS. UAT-008,
 UAT-010, UAT-011, UAT-013 and UAT-016 remain blocked at their documented UI or
 identity boundaries. Human Acceptance remains `IN_REVIEW`, Human Approval
@@ -335,7 +337,32 @@ Earlier V1.1 validation before this extension:
   16/16 passed, catalog scale 10/10 passed, concurrency 38/38 passed, recovery
   2/2 passed, PHP/WordPress passed and both Compose configurations passed.
 
+## Category 07 Support review
+
+The Support KPI cards use the shared centered icon treatment for total cases,
+open cases, work in progress, and high-priority cases.
+
+- The local review covered the Support list and detail, short-ID search,
+  status filters, and customer confirmation with a matching Support ID in
+  private staging Mailpit. The customer can also find the short ID in the list
+  and detail.
+- Customer-visible replies and internal notes stayed separated. Customer
+  replies appeared in Admin. Priority stayed internal, and resolved and closed
+  cases retained customer-visible history with the reply form hidden.
+- Admin ticket creation recorded an internal first note and a central audit
+  event without the note body. The unassigned ticket was absent from the
+  customer list, and direct access from the customer account was denied.
+- The activity timeline displayed recorded transitions, actor names and
+  employee IDs, including employee ID `1001` for the local Staging Project Owner.
+
 ## Deployment classification
+
+Migration `037_admin_employee_numbers` reserves employee ID `1001` for the
+synthetic Staging Project Owner. Staff creation assigns an ID from a database
+sequence starting at `1002` or above existing numeric IDs. It preserves
+existing staff IDs and rejects a conflicting assignment of the reserved ID.
+Rolling back removes automatic allocation and preserves IDs issued to
+managed employees. A later reapplication resumes above those IDs.
 
 The current V1.1 branch is `MIGRATION_REQUIRED`. Category 06 adds reversible
 migration `036_promotion_campaigns`; existing volumes and all established

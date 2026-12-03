@@ -815,7 +815,7 @@ export class PostgresAdminOperationsRepository implements AdminOperationsReposit
     };
     if (input.search)
       predicates.push(
-        `(support.id::text = ${parameter(input.search)} OR support.order_id::text = ${parameter(input.search)} OR customer.email_normalized ILIKE ${parameter(like(input.search))} ESCAPE '\\')`,
+        `(${/^[0-9a-f]{8}-[0-9a-f]{4}$/iu.test(input.search) ? `left(support.id::text, 13) = ${parameter(input.search.toLowerCase())}` : `support.id::text = ${parameter(input.search)}`} OR support.order_id::text = ${parameter(input.search)} OR customer.email_normalized ILIKE ${parameter(like(input.search))} ESCAPE '\\')`,
       );
     if (input.status)
       predicates.push(`support.status = ${parameter(input.status)}`);

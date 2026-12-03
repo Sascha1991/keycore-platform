@@ -21,6 +21,8 @@ import type {
   AdminSupplierAdapterOption,
   AdminSupplierService,
   AdminSupportCaseSummary,
+  AdminSupportActor,
+  AdminSupportCaseDetail,
   AdminFraudReviewSummary,
   AdminOperationsControlSummary,
   AdminFinanceCurrencySummary,
@@ -31,6 +33,7 @@ import type {
   AdminNotificationItem,
   OperationsControlReasonCode,
   OperatorSupportCaseDetail,
+  SupportCaseCategory,
   SupportCasePriority,
   SupportCaseResolutionCode,
   SupportCaseStatus,
@@ -180,6 +183,19 @@ export class AdminHttpController {
       }
       if (request.method === "GET" && request.path === "/admin/support")
         return await this.supportList(principal, request);
+      if (request.path === "/admin/support/new") {
+        if (request.method === "GET") return this.supportCreateForm(principal);
+        if (request.method === "POST")
+          return await this.supportCreate(principal, request);
+        return this.render(
+          405,
+          errorContent("Anfrage nicht verfügbar."),
+          principal,
+          {
+            Allow: "GET, POST",
+          },
+        );
+      }
       if (request.method === "GET" && request.path === "/admin/fraud")
         return await this.fraudList(principal, request);
       if (request.method === "GET" && request.path === "/admin/finance")
@@ -1433,8 +1449,83 @@ export class AdminHttpController {
     );
     return this.render(
       200,
-      supportListContent(result, request.query),
+      supportListContent(
+        result,
+        request.query,
+        hasAdminCapability(principal, "SUPPORT_MANAGE"),
+      ),
       principal,
+    );
+  }
+
+  private supportCreateForm(
+    principal: AdminPrincipal,
+    status = 200,
+    values = new URLSearchParams(),
+    error?: string,
+  ): AdminHttpResponse {
+    if (!hasAdminCapability(principal, "SUPPORT_MANAGE"))
+      throw new AdminAccessError("ADMIN_ACCESS_DENIED");
+    const csrf = createAdminCsrf(
+      principal,
+      "POST",
+      "/admin/support/new",
+      this.config.csrfSecret,
+    );
+    return this.render(
+      status,
+      supportCreateContent(csrf, values, error),
+      principal,
+    );
+  }
+
+  private async supportCreate(
+    principal: AdminPrincipal,
+    request: AdminHttpRequest,
+  ): Promise<AdminHttpResponse> {
+    if (!hasAdminCapability(principal, "SUPPORT_MANAGE"))
+      throw new AdminAccessError("ADMIN_ACCESS_DENIED");
+    const path = "/admin/support/new";
+    if (
+      !this.validSensitivePost(request, principal, path, [
+        "csrf",
+        "category",
+        "priority",
+        "message",
+        "order_id",
+      ])
+    )
+      return this.render(
+        403,
+        errorContent("Anfrage nicht verfügbar."),
+        principal,
+      );
+    const order = request.form.get("order_id")?.trim() ?? "";
+    if (order && !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/iu.test(order))
+      return this.supportCreateForm(
+        principal,
+        400,
+        request.form,
+        "Gib eine gültige Bestell-ID ein.",
+      );
+    const result = await this.requireOperations().createSupportCase(principal, {
+      category: (request.form.get("category") ?? "") as SupportCaseCategory,
+      priority: (request.form.get("priority") ?? "") as SupportCasePriority,
+      message: request.form.get("message") ?? "",
+      orderId: order ? orderId(order.toLowerCase()) : null,
+      correlationId: newAdminCorrelationId(),
+    });
+    if (result.status === "FAILED")
+      return this.supportCreateForm(
+        principal,
+        400,
+        request.form,
+        result.code === "RESOURCE_NOT_AVAILABLE"
+          ? "Die angegebene Bestellung ist nicht verfügbar."
+          : "Der Supportfall konnte nicht angelegt werden. Prüfe Kategorie, Priorität und Nachricht.",
+      );
+    return locationRedirect(
+      `/admin/support/${encodeURIComponent(result.detail.case.id)}`,
     );
   }
 
@@ -1737,14 +1828,7 @@ export class AdminHttpController {
     request: AdminHttpRequest,
   ): Promise<AdminHttpResponse> {
     const path = "/admin/staff";
-    const fields = [
-      "csrf",
-      "first_name",
-      "last_name",
-      "employee_number",
-      "email",
-      "role",
-    ];
+    const fields = ["csrf", "first_name", "last_name", "email", "role"];
     if (!this.validSensitivePost(request, principal, path, fields))
       return this.render(
         403,
@@ -1755,7 +1839,6 @@ export class AdminHttpController {
       principal,
       {
         email: request.form.get("email") ?? "",
-        employeeNumber: request.form.get("employee_number") ?? "",
         firstName: request.form.get("first_name") ?? "",
         lastName: request.form.get("last_name") ?? "",
         role: request.form.get("role") ?? "",
@@ -2744,12 +2827,13 @@ const listActionBar = (
   action: string,
   query: URLSearchParams,
   placeholder: string,
-  disabledAction: string,
+  actionLabel: string,
+  actionHref?: string,
 ): string =>
   pageActionBar(
     title,
     description,
-    `<form class="page-search" method="get" action="${action}"><label for="${title.toLowerCase().replace(/[^a-z]+/g, "-")}-search">${escapeHtml(title)} durchsuchen</label><input id="${title.toLowerCase().replace(/[^a-z]+/g, "-")}-search" type="search" name="search" maxlength="254" placeholder="${escapeHtml(placeholder)}" value="${escapeHtml(query.get("search") ?? "")}"><button class="button" type="submit">Suchen</button></form><a class="button-quiet" href="#list-filter">Filter</a><span class="button-disabled" aria-disabled="true" title="Für diese Aktion besteht noch kein freigegebener sicherer Schreibpfad">${escapeHtml(disabledAction)}</span>`,
+    `<form class="page-search" method="get" action="${action}"><label for="${title.toLowerCase().replace(/[^a-z]+/g, "-")}-search">${escapeHtml(title)} durchsuchen</label><input id="${title.toLowerCase().replace(/[^a-z]+/g, "-")}-search" type="search" name="search" maxlength="254" placeholder="${escapeHtml(placeholder)}" value="${escapeHtml(query.get("search") ?? "")}"><button class="button" type="submit">Suchen</button></form><a class="button-quiet" href="#list-filter">Filter</a>${actionHref ? `<a class="button" href="${escapeHtml(actionHref)}">${escapeHtml(actionLabel)}</a>` : actionLabel ? `<span class="button-disabled" aria-disabled="true" title="Für diese Aktion besteht noch kein freigegebener sicherer Schreibpfad">${escapeHtml(actionLabel)}</span>` : ""}`,
   );
 
 const customerListContent = (
@@ -3444,11 +3528,46 @@ const promotionStatusTone = (status: PromotionEffectiveStatus): string =>
 const supportListContent = (
   result: AdminOperationsListResult<AdminSupportCaseSummary>,
   query: URLSearchParams,
+  canManage: boolean,
 ): string =>
-  `${listActionBar("Support", "Supportanfragen, Prioritäten und Kundenkommunikation sicher bearbeiten.", "/admin/support", query, "Fall-, Bestell-ID oder Kunden-E-Mail", "Ticket erstellen")}<section class="metric-grid" aria-label="Supportkennzahlen">${metric("Supportfälle", result.items.length, { icon: "SU", detail: "Aktuelle Ergebnisse" })}${metric("Offen", result.items.filter((item) => item.status === "OPEN").length, { icon: "OF", detail: "In dieser Auswahl" })}${metric("In Bearbeitung", result.items.filter((item) => item.status === "IN_PROGRESS").length, { icon: "IB", detail: "In dieser Auswahl" })}${metric("Hohe Priorität", result.items.filter((item) => item.priority === "HIGH" || item.priority === "URGENT").length, { icon: "HP", detail: "Hoch oder dringend" })}</section><details class="filter-panel" id="list-filter"${query.has("status") ? " open" : ""}><summary>Detailfilter</summary>${operationalFilter("/admin/support", query, "Fall-, Bestell-ID oder Kunden-E-Mail", ["OPEN", "IN_PROGRESS", "WAITING_FOR_CUSTOMER", "WAITING_FOR_INTERNAL", "RESOLVED", "CLOSED"])}</details><section class="content-section operations-section flush"><div class="section-heading"><h2>Supportfälle</h2><span>${result.items.length} Einträge</span></div>${result.items.length === 0 ? emptyState("Keine Supportfälle gefunden", "Es liegen für diese Auswahl keine Supportfälle vor.") : `<div class="table-wrap"><table class="operations-table"><thead><tr><th>Fall</th><th>Kunde</th><th>Bestellung</th><th>Kategorie</th><th>Priorität</th><th>Status</th><th>Aktualisiert</th></tr></thead><tbody>${result.items.map((item) => `<tr><td data-label="Fall" class="table-reference"><a href="/admin/support/${encodeURIComponent(item.caseId)}">${escapeHtml(item.caseId)}</a></td><td data-label="Kunde">${escapeHtml(item.customerEmail ?? "Nicht verfügbar")}</td><td data-label="Bestellung">${escapeHtml(item.orderId ?? "Nicht zugeordnet")}</td><td data-label="Kategorie">${escapeHtml(operationalLabel(item.category))}</td><td data-label="Priorität"><span class="status status-${item.priority.toLowerCase()}">${escapeHtml(operationalLabel(item.priority))}</span></td><td data-label="Status"><span class="status status-${item.status.toLowerCase()}">${escapeHtml(operationalLabel(item.status))}</span></td><td data-label="Aktualisiert">${escapeHtml(formatDate(item.updatedAt))}</td></tr>`).join("")}</tbody></table></div>`}${operationalPagination(result, query, "/admin/support")}</section>`;
+  `${listActionBar("Support", "Supportanfragen, Prioritäten und Kundenkommunikation sicher bearbeiten.", "/admin/support", query, "Fall-, Bestell-ID oder Kunden-E-Mail", canManage ? "Ticket erstellen" : "", canManage ? "/admin/support/new" : undefined)}<section class="metric-grid" aria-label="Supportkennzahlen">${metric("Supportfälle", result.items.length, { iconName: "headset", detail: "Aktuelle Ergebnisse" })}${metric("Offen", result.items.filter((item) => item.status === "OPEN").length, { iconName: "file", detail: "In dieser Auswahl" })}${metric("In Bearbeitung", result.items.filter((item) => item.status === "IN_PROGRESS").length, { iconName: "clock", detail: "In dieser Auswahl" })}${metric("Hohe Priorität", result.items.filter((item) => item.priority === "HIGH" || item.priority === "URGENT").length, { iconName: "alert", detail: "Hoch oder dringend" })}</section><details class="filter-panel" id="list-filter"${query.has("status") ? " open" : ""}><summary>Detailfilter</summary>${operationalFilter("/admin/support", query, "Fall-, Bestell-ID oder Kunden-E-Mail", ["OPEN", "IN_PROGRESS", "WAITING_FOR_CUSTOMER", "WAITING_FOR_INTERNAL", "RESOLVED", "CLOSED"])}</details><section class="content-section operations-section flush"><div class="section-heading"><h2>Supportfälle</h2><span>${result.items.length} Einträge</span></div>${result.items.length === 0 ? emptyState("Keine Supportfälle gefunden", "Es liegen für diese Auswahl keine Supportfälle vor.") : `<div class="table-wrap"><table class="operations-table"><thead><tr><th>Fall</th><th>Kunde</th><th>Bestellung</th><th>Kategorie</th><th>Priorität</th><th>Status</th><th>Aktualisiert</th></tr></thead><tbody>${result.items.map((item) => `<tr><td data-label="Fall" class="table-reference"><a href="/admin/support/${encodeURIComponent(item.caseId)}">${escapeHtml(item.caseId)}</a></td><td data-label="Kunde">${escapeHtml(item.customerEmail ?? "Nicht verfügbar")}</td><td data-label="Bestellung">${escapeHtml(item.orderId ?? "Nicht zugeordnet")}</td><td data-label="Kategorie">${escapeHtml(operationalLabel(item.category))}</td><td data-label="Priorität"><span class="status status-${item.priority.toLowerCase()}">${escapeHtml(operationalLabel(item.priority))}</span></td><td data-label="Status"><span class="status status-${item.status.toLowerCase()}">${escapeHtml(operationalLabel(item.status))}</span></td><td data-label="Aktualisiert">${escapeHtml(formatDate(item.updatedAt))}</td></tr>`).join("")}</tbody></table></div>`}${operationalPagination(result, query, "/admin/support")}</section>`;
+
+const supportCreateContent = (
+  csrf: string,
+  values: URLSearchParams,
+  error?: string,
+): string => {
+  const categories: readonly SupportCaseCategory[] = [
+    "ACCOUNT_PROBLEM",
+    "ACTIVATION_PROBLEM",
+    "INVOICE_PROBLEM",
+    "KEY_NOT_AVAILABLE",
+    "KEY_REVEAL_PROBLEM",
+    "ORDER_STATUS",
+    "PAYMENT_PROBLEM",
+    "REFUND_REQUEST",
+    "SUPPLIER_PROBLEM",
+    "SUSPECTED_DUPLICATE_ORDER",
+    "OTHER",
+  ];
+  const priorities: readonly SupportCasePriority[] = [
+    "LOW",
+    "NORMAL",
+    "HIGH",
+    "URGENT",
+  ];
+  const options = (items: readonly string[], selected: string) =>
+    items
+      .map(
+        (item) =>
+          `<option value="${item}"${item === selected ? " selected" : ""}>${escapeHtml(operationalLabel(item))}</option>`,
+      )
+      .join("");
+  return `${pageActionBar("Ticket erstellen", "Internen Supportfall anlegen.", '<a class="button-quiet" href="/admin/support">Zurück zu Support</a>')}${error ? `<p class="notice notice-warning" role="alert">${escapeHtml(error)}</p>` : ""}<section class="content-section"><form class="staff-form" method="post" action="/admin/support/new"><input type="hidden" name="csrf" value="${escapeHtml(csrf)}"><label>Kategorie<select name="category" required>${options(categories, values.get("category") ?? "OTHER")}</select></label><label>Priorität<select name="priority" required>${options(priorities, values.get("priority") ?? "NORMAL")}</select></label><label>Bestell-ID (optional)<input name="order_id" maxlength="36" value="${escapeHtml(values.get("order_id") ?? "")}"></label><label>Interne Erstnotiz<textarea name="message" maxlength="5000" required>${escapeHtml(values.get("message") ?? "")}</textarea></label><button type="submit">Ticket erstellen</button></form></section>`;
+};
 
 const supportDetailContent = (
-  detail: OperatorSupportCaseDetail,
+  detail: AdminSupportCaseDetail,
   principal: AdminPrincipal,
   form: (action: "note" | "priority" | "status") => {
     readonly path: string;
@@ -3458,7 +3577,23 @@ const supportDetailContent = (
   const canManage = hasAdminCapability(principal, "SUPPORT_MANAGE");
   const current = detail.case;
   const transitions = supportTransitions[current.status] ?? [];
-  return `${pageActionBar(`Supportfall ${current.id}`, "Kundenkommunikation, Zustand und interner Verlauf.", '<a class="button-quiet" href="/admin/support">Zurück zu Support</a>')}<section class="state-strip" aria-label="Supportfallzustand">${stateItem("Status", current.status)}${stateItem("Priorität", current.priority)}<div><span>Kategorie</span><strong>${escapeHtml(operationalLabel(current.category))}</strong></div><div><span>Quelle</span><strong>${escapeHtml(operationalLabel(current.source))}</strong></div></section><section class="detail-grid"><article><h2>Zuordnung</h2>${detailRow("Kunde", current.customerId ?? "Nicht zugeordnet")}${detailRow("Bestellung", current.orderId ?? "Nicht zugeordnet")}${detailRow("Erstellt", formatDate(current.createdAt))}${detailRow("Aktualisiert", formatDate(current.updatedAt))}${detailRow("Version", String(current.recordVersion))}</article><article><h2>Abschluss</h2>${detailRow("Ergebnis", current.resolutionCode ? operationalLabel(current.resolutionCode) : "Nicht abgeschlossen")}${detailRow("Gelöst", current.resolvedAt ? formatDate(current.resolvedAt) : "Nein")}${detailRow("Geschlossen", current.closedAt ? formatDate(current.closedAt) : "Nein")}</article></section><section class="content-section"><div class="section-heading"><h2>Nachrichtenverlauf</h2><span>${detail.messages.length} Nachrichten</span></div>${detail.messages.length === 0 ? emptyState("Keine Nachrichten", "Dieser Supportfall enthält noch keine Nachrichten.") : `<ol class="message-list">${detail.messages.map((message) => `<li class="message-${message.visibility.toLowerCase()}"><header><strong>${escapeHtml(operationalLabel(message.authorType))}</strong><span>${message.visibility === "INTERNAL" ? "Interne Notiz" : "Für Kunden sichtbar"} · ${escapeHtml(formatDate(message.createdAt))}</span></header><p>${escapeHtml(message.body)}</p></li>`).join("")}</ol>`}</section>${canManage ? supportManagementContent(current, transitions, form) : ""}<section class="content-section"><div class="section-heading"><h2>Aktivitätsverlauf</h2><span>${detail.events.length} Ereignisse</span></div>${detail.events.length === 0 ? emptyState("Keine Ereignisse", "Für diesen Fall liegt noch kein Verlauf vor.") : `<ol class="timeline">${detail.events.map((event) => `<li><strong>${escapeHtml(operationalLabel(event.eventType))}</strong><span>${escapeHtml(formatDate(event.occurredAt))}</span></li>`).join("")}</ol>`}</section>`;
+  return `${pageActionBar(`Supportfall ${current.id}`, "Kundenkommunikation, Zustand und interner Verlauf.", '<a class="button-quiet" href="/admin/support">Zurück zu Support</a>')}<section class="state-strip" aria-label="Supportfallzustand">${stateItem("Status", current.status)}${stateItem("Priorität", current.priority)}<div><span>Kategorie</span><strong>${escapeHtml(operationalLabel(current.category))}</strong></div><div><span>Quelle</span><strong>${escapeHtml(operationalLabel(current.source))}</strong></div></section><section class="detail-grid"><article><h2>Zuordnung</h2>${detailRow("Kurz-ID", current.id.slice(0, 13))}${detailRow("Kunde", current.customerId ?? "Nicht zugeordnet")}${detailRow("Bestellung", current.orderId ?? "Nicht zugeordnet")}${detailRow("Erstellt", formatDate(current.createdAt))}${detailRow("Aktualisiert", formatDate(current.updatedAt))}${detailRow("Version", String(current.recordVersion))}</article><article><h2>Abschluss</h2>${detailRow("Ergebnis", current.resolutionCode ? operationalLabel(current.resolutionCode) : "Nicht abgeschlossen")}${detailRow("Gelöst", current.resolvedAt ? formatDate(current.resolvedAt) : "Nein")}${detailRow("Geschlossen", current.closedAt ? formatDate(current.closedAt) : "Nein")}</article></section><section class="content-section"><div class="section-heading"><h2>Nachrichtenverlauf</h2><span>${detail.messages.length} Nachrichten</span></div>${detail.messages.length === 0 ? emptyState("Keine Nachrichten", "Dieser Supportfall enthält noch keine Nachrichten.") : `<ol class="message-list">${detail.messages.map((message) => `<li class="message-${message.visibility.toLowerCase()}"><header><strong>${escapeHtml(supportActorLabel(message.authorType))}</strong><span>${message.visibility === "INTERNAL" ? "Interne Notiz" : "Für Kunden sichtbar"} · ${escapeHtml(formatDate(message.createdAt))}</span></header><p>${escapeHtml(message.body)}</p></li>`).join("")}</ol>`}</section>${canManage ? supportManagementContent(current, transitions, form) : ""}<section class="content-section"><div class="section-heading"><h2>Aktivitätsverlauf</h2><span>${detail.events.length} Ereignisse</span></div>${
+    detail.events.length === 0
+      ? emptyState(
+          "Keine Ereignisse",
+          "Für diesen Fall liegt noch kein Verlauf vor.",
+        )
+      : `<ol class="timeline">${detail.events
+          .map((event) =>
+            supportActivityItem(
+              event,
+              detail.operators?.find(
+                (operator) => operator.adminId === event.actorReference,
+              ),
+            ),
+          )
+          .join("")}</ol>`
+  }</section>`;
 };
 
 const supportManagementContent = (
@@ -3579,6 +3714,41 @@ const controlForm = (
 const emptyState = (title: string, body: string): string =>
   `<div class="empty-state"><strong>${escapeHtml(title)}</strong><p>${escapeHtml(body)}</p></div>`;
 
+const supportActorLabel = (
+  actor: OperatorSupportCaseDetail["events"][number]["actorType"],
+): string =>
+  ({ CUSTOMER: "Kunde", OPERATOR: "Support-Team", SYSTEM: "System" })[actor];
+
+const supportActivityItem = (
+  event: OperatorSupportCaseDetail["events"][number],
+  operator?: AdminSupportActor,
+): string => {
+  const labels: Record<typeof event.eventType, string> = {
+    CASE_CREATED: "Supportfall erstellt",
+    MESSAGE_ADDED: "Nachricht hinzugefügt",
+    STATUS_CHANGED: "Status geändert",
+    PRIORITY_CHANGED: "Priorität geändert",
+    EVIDENCE_LINKED: "Nachweis verknüpft",
+    FRAUD_REVIEW_LINKED: "Betrugsprüfung verknüpft",
+    FRAUD_EVALUATION_LINKED: "Risikobewertung verknüpft",
+    FULFILLMENT_LINKED: "Auslieferung verknüpft",
+    CASE_RESOLVED: "Supportfall gelöst",
+    CASE_CLOSED: "Supportfall geschlossen",
+  };
+  const from = event.fromStatus ?? event.fromPriority;
+  const to = event.toStatus ?? event.toPriority;
+  const transition =
+    from && to
+      ? `<span>${escapeHtml(operationalLabel(from))} → ${escapeHtml(operationalLabel(to))}</span>`
+      : "";
+  const actor = supportActorLabel(event.actorType);
+  const actorLabel =
+    event.actorType === "OPERATOR" && operator
+      ? `${actor} (${operator.displayName}, ${operator.employeeNumber ?? "Mitarbeiter-ID fehlt"})`
+      : actor;
+  return `<li><strong>${escapeHtml(labels[event.eventType] ?? "Unbekanntes Ereignis")}</strong>${transition}<span>${escapeHtml(actorLabel)} · ${escapeHtml(formatDate(event.occurredAt))}</span></li>`;
+};
+
 const operationalLabel = (value: string): string => {
   const labels: Readonly<Record<string, string>> = {
     ACCOUNT_PROBLEM: "Kontoproblem",
@@ -3670,7 +3840,7 @@ const staffListContent = (
       ? '<div class="empty-state"><strong>Keine Mitarbeitenden vorhanden</strong></div>'
       : `<div class="table-wrap"><table class="staff-table"><thead><tr><th scope="col">Name</th><th scope="col">Mitarbeiter-ID</th><th scope="col">Anmeldekennung</th><th scope="col">Rolle</th><th scope="col">Status</th><th scope="col">Zusätzliche Berechtigungen</th><th scope="col">Letzte Anmeldung</th><th scope="col">Erstellt</th><th scope="col">Aktionen</th></tr></thead><tbody>${staff.map((item) => `<tr><td data-label="Name">${escapeHtml(item.displayName)}</td><td data-label="Mitarbeiter-ID" class="order-reference">${escapeHtml(item.employeeNumber ?? item.adminId)}</td><td data-label="Anmeldekennung">${escapeHtml(item.emailNormalized ?? "Nicht eingerichtet")}</td><td data-label="Rolle">${escapeHtml(item.role ? adminRoleLabel(item.role) : "Keine aktive Rolle")}</td><td data-label="Status"><span class="status status-${item.status.toLowerCase()}">${escapeHtml(adminStaffStatusLabel(item.status))}</span></td><td data-label="Zusätzliche Berechtigungen">${item.hasAdditionalPermissions ? "Ja" : "Nein"}</td><td data-label="Letzte Anmeldung">${item.lastLoginAt ? escapeHtml(formatDate(item.lastLoginAt)) : "Nie"}</td><td data-label="Erstellt">${escapeHtml(formatDate(item.createdAt))}</td><td data-label="Aktionen"><a href="/admin/staff/${encodeURIComponent(item.adminId)}">Öffnen</a></td></tr>`).join("")}</tbody></table></div>`;
   const create = hasAdminCapability(principal, "STAFF_MANAGE")
-    ? `<section class="content-section"><div class="section-heading"><h2>Mitarbeiter anlegen</h2></div><form class="staff-form" method="post" action="/admin/staff"><input type="hidden" name="csrf" value="${csrf}"><label>Vorname<input name="first_name" maxlength="80" required></label><label>Nachname<input name="last_name" maxlength="80" required></label><label>Mitarbeiter-ID<input name="employee_number" maxlength="64" pattern="[A-Za-z0-9][A-Za-z0-9._-]{0,63}" required></label><label>E-Mail / Anmeldekennung (optional)<input name="email" type="email" maxlength="254"></label><label>Rolle<select name="role">${roleOptions()}</select></label><button type="submit">Mitarbeiter anlegen</button></form><p class="muted">Es wird kein Passwort und keine Anmeldemöglichkeit erzeugt.</p></section>`
+    ? `<section class="content-section"><div class="section-heading"><h2>Mitarbeiter anlegen</h2></div><form class="staff-form" method="post" action="/admin/staff"><input type="hidden" name="csrf" value="${csrf}"><label>Vorname<input name="first_name" maxlength="80" required></label><label>Nachname<input name="last_name" maxlength="80" required></label><label>E-Mail / Anmeldekennung (optional)<input name="email" type="email" maxlength="254"></label><label>Rolle<select name="role">${roleOptions()}</select></label><button type="submit">Mitarbeiter anlegen</button></form><p class="muted">Die Mitarbeiter-ID wird automatisch vergeben. Es wird kein Passwort und keine Anmeldemöglichkeit erzeugt.</p></section>`
     : "";
   return `${pageActionBar("Mitarbeiter & Rollen", "Mitarbeiterkonten, Rollen und wirksame Berechtigungen sicher verwalten.", hasAdminCapability(principal, "STAFF_MANAGE") ? '<a class="button" href="#staff-create">Mitarbeiter hinzufügen</a>' : "")}<section class="metric-grid" aria-label="Mitarbeiterkennzahlen">${metric("Mitarbeitende", staff.length, { icon: "MA", detail: "Gesamt" })}${metric("Aktiv", staff.filter((item) => item.status === "ACTIVE").length, { icon: "AK", detail: "Aktive Konten" })}${metric("Inaktiv", staff.filter((item) => item.status !== "ACTIVE").length, { icon: "IN", detail: "Nicht aktive Konten" })}${metric("Mit Zusatzrechten", staff.filter((item) => item.hasAdditionalPermissions).length, { icon: "ZR", detail: "Individuelle Berechtigungen" })}</section><section class="content-section staff-section flush"><div class="section-heading"><h2>Mitarbeitende</h2><span>${staff.length} Einträge</span></div>${rows}</section>${create.replace('<section class="content-section">', '<section class="content-section" id="staff-create">')}`;
 };

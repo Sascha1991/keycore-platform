@@ -99,7 +99,6 @@ describe("Admin staff authorization", () => {
       owner,
       {
         email: " Staff.Example@Example.Test ",
-        employeeNumber: "STAFF-002",
         firstName: " Ada ",
         lastName: " Lovelace ",
         role: "FINANCE",
@@ -109,7 +108,6 @@ describe("Admin staff authorization", () => {
     expect(fixture.repository.created[0]).toMatchObject({
       displayName: "Ada Lovelace",
       emailNormalized: "staff.example@example.test",
-      employeeNumber: "STAFF-002",
       role: "FINANCE",
     });
   });

@@ -6,7 +6,7 @@ import {
 } from "node:crypto";
 
 import { validateAuditEvent, type AuditEvent } from "../domain/audit.js";
-import type { CorrelationId } from "../domain/identifiers.js";
+import type { CorrelationId, OrderId } from "../domain/identifiers.js";
 import type { AuditEventPort } from "../ports/core.js";
 import type {
   ChangeOperationsControlResult,
@@ -17,6 +17,7 @@ import type {
 import type {
   OperatorSupportCaseDetail,
   OperatorSupportCaseResult,
+  SupportCaseCategory,
   SupportCasePriority,
   SupportCaseResolutionCode,
   SupportCaseStatus,
@@ -393,11 +394,29 @@ export interface AdminOperationsControlMutationPort {
   }): Promise<ChangeOperationsControlResult>;
 }
 
+export interface AdminSupportActor {
+  readonly adminId: string;
+  readonly displayName: string;
+  readonly employeeNumber: string | null;
+}
+
+export type AdminSupportCaseDetail = OperatorSupportCaseDetail & {
+  readonly operators?: readonly AdminSupportActor[];
+};
+
 export interface AdminSupportOperationsPort {
+  create(input: {
+    readonly principal: AdminPrincipal;
+    readonly correlationId: CorrelationId;
+    readonly category: SupportCaseCategory;
+    readonly priority: SupportCasePriority;
+    readonly message: string;
+    readonly orderId: OrderId | null;
+  }): Promise<OperatorSupportCaseResult>;
   detail(input: {
     readonly principal: AdminPrincipal;
     readonly caseId: string;
-  }): Promise<OperatorSupportCaseDetail | null>;
+  }): Promise<AdminSupportCaseDetail | null>;
   addNote(input: {
     readonly principal: AdminPrincipal;
     readonly caseId: string;
@@ -783,6 +802,19 @@ export class AdminOperationsService {
     const detail = await this.supportOperations.detail({ caseId, principal });
     if (!detail) throw new AdminAccessError("ADMIN_RESOURCE_UNAVAILABLE");
     return detail;
+  }
+
+  public async createSupportCase(
+    principal: AdminPrincipal,
+    input: Omit<
+      Parameters<AdminSupportOperationsPort["create"]>[0],
+      "principal"
+    >,
+  ) {
+    this.require(principal, "SUPPORT_MANAGE");
+    if (!this.supportOperations)
+      throw new AdminAccessError("ADMIN_RESOURCE_UNAVAILABLE");
+    return this.supportOperations.create({ ...input, principal });
   }
 
   public async addSupportNote(

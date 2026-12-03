@@ -619,7 +619,14 @@ describe("staging storefront browser adapter", () => {
     const supportRepository = new InMemorySupportCaseRepository();
     supportRepository.addCustomer(stagingCustomerAId);
     supportRepository.addCustomer(stagingCustomerBId);
-    const runtime = await harness(undefined, { supportRepository });
+    const confirmations: unknown[] = [];
+    const runtime = await harness(undefined, {
+      supportRepository,
+      sendSupportConfirmation: async (customerId, caseId) => {
+        confirmations.push({ customerId, caseId });
+        return { status: "ACCEPTED" };
+      },
+    });
     const create = await runtime.bridge.handle(
       ownerSupport("POST", "/v1/account/support", {
         category: "ACCOUNT_PROBLEM",
@@ -631,6 +638,8 @@ describe("staging storefront browser adapter", () => {
     const caseId = String(supportCase.id);
     expect(create.statusCode).toBe(201);
     expect(created.status).toBe("CREATED");
+    expect(created.emailAccepted).toBe(true);
+    expect(confirmations).toEqual([{ customerId: stagingCustomerAId, caseId }]);
 
     const list = await runtime.bridge.handle(
       ownerSupport("GET", "/v1/account/support"),

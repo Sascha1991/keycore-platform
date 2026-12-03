@@ -336,6 +336,37 @@ assert_true(false !== strpos($support_html, 'Neue Supportanfrage'), 'Customer su
 assert_true(false !== strpos($support_html, 'keyrano_support_create'), 'Customer support form is not nonce-bound');
 assert_true(false !== strpos($support_html, 'Teile keine Passwörter'), 'Customer support safety guidance is absent');
 assert_true(false === stripos($support_html, 'interne notiz'), 'Customer support page exposes internal visibility');
+$case_fixture = [
+    'id' => 'f1569577-1478-4a9b-9c2f-94d16f021e4d',
+    'category' => 'ACCOUNT_PROBLEM',
+    'status' => 'OPEN',
+    'updatedAt' => '2026-09-17T10:00:00Z',
+];
+$support_list = render_support([$case_fixture], []);
+assert_true(str_contains($support_list, 'Kontoproblem'), 'Populated support list does not render the case category');
+assert_true(str_contains($support_list, 'Support-ID: f1569577-1478</span>'), 'Customer support list does not show the short case ID');
+assert_true(str_contains($support_list, '/my-account/support-details/' . $case_fixture['id'] . '/'), 'Populated support list does not link to the case');
+$support_detail = (static function (array $support_case): string {
+    $messages = [['authorType' => 'OPERATOR', 'createdAt' => '2026-09-17T10:00:00Z', 'body' => 'Synthetic customer-visible reply']];
+    ob_start();
+    require dirname(__DIR__) . '/templates/account-support-detail.php';
+    return (string) ob_get_clean();
+})($case_fixture);
+assert_true(str_contains($support_detail, 'Kontoproblem'), 'Customer support detail does not render the case category');
+assert_true(str_contains($support_detail, 'Support-ID: f1569577-1478</span>'), 'Customer support detail does not show the short case ID');
+assert_true(str_contains($support_detail, 'Synthetic customer-visible reply'), 'Customer support detail does not render the reply');
+$render_support_confirmation = static function (string $case_id, bool $email_accepted): string {
+    $result = 'CREATED';
+    ob_start();
+    require dirname(__DIR__) . '/templates/account-support-result.php';
+    return (string) ob_get_clean();
+};
+$support_confirmation = $render_support_confirmation($case_fixture['id'], true);
+assert_true(str_contains($support_confirmation, '<strong>f1569577-1478</strong>'), 'Support confirmation does not show the short case ID');
+assert_true(str_contains($support_confirmation, 'Sie erhalten zusätzlich eine E-Mail'), 'Accepted support email not acknowledged');
+$support_without_email = $render_support_confirmation($case_fixture['id'], false);
+assert_true(str_contains($support_without_email, '<strong>f1569577-1478</strong>'), 'Failed mail must not hide the short case ID');
+assert_true(str_contains($support_without_email, 'konnte nicht versendet werden'), 'Failed support email must be disclosed');
 assert_true('Bezahlt' === \KeyRaNo\Storefront\Plugin::status_label('CAPTURED'), 'Captured status was not localized');
 assert_true('In Bearbeitung' === \KeyRaNo\Storefront\Plugin::status_label('FULFILLMENT_PENDING'), 'Fulfillment status was not presented safely');
 assert_true('Ausstehend' === \KeyRaNo\Storefront\Plugin::status_label('PENDING'), 'Pending order status was not localized');

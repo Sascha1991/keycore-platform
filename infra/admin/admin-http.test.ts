@@ -1143,6 +1143,90 @@ describe("AdminHttpController", () => {
     expect(supportSettings.statusCode).toBe(403);
   });
 
+  it("renders semantic icons in the four support KPI cards", async () => {
+    const response = await fixture().handle(
+      authenticated("GET", "/admin/support"),
+    );
+
+    expect(response.statusCode).toBe(200);
+    const metrics = response.body
+      .split('aria-label="Supportkennzahlen">')[1]
+      ?.split("</section>")[0];
+    expect(
+      [...(metrics ?? "").matchAll(/<use href="#icon-([^"]+)"><\/use>/gu)].map(
+        ([, name]) => name,
+      ),
+    ).toEqual(["headset", "file", "clock", "alert"]);
+  });
+
+  it("offers internal ticket creation only to authorized staff and requires exact-origin CSRF", async () => {
+    const supportOperations = new CapturingSupportOperations();
+    const controller = fixture({ supportOperations });
+    const path = "/admin/support/new";
+    const list = await controller.handle(
+      authenticated("GET", "/admin/support"),
+    );
+    expect(list.body).toContain('href="/admin/support/new"');
+    const page = await controller.handle(authenticated("GET", path));
+    expect(page.body).toContain("Interne Erstnotiz");
+    const csrf = required(
+      /name="csrf" value="([a-f0-9]{64})"/u.exec(
+        page.body.slice(page.body.indexOf('action="/admin/support/new"')),
+      )?.[1],
+    );
+    const form = {
+      csrf,
+      category: "OTHER",
+      priority: "HIGH",
+      message: "Synthetic internal ticket",
+      order_id: "",
+    };
+    const finance = fixture({ role: "FINANCE", supportOperations });
+    await expect(
+      finance.handle(authenticated("GET", path)),
+    ).resolves.toMatchObject({ statusCode: 403 });
+    await expect(
+      finance.handle(authenticated("POST", path, { origin }, form)),
+    ).resolves.toMatchObject({ statusCode: 403 });
+    await expect(
+      controller.handle(authenticated("POST", path, {}, form)),
+    ).resolves.toMatchObject({ statusCode: 403 });
+    await expect(
+      controller.handle(
+        authenticated(
+          "POST",
+          path,
+          { origin },
+          { ...form, customer_id: targetOrderId },
+        ),
+      ),
+    ).resolves.toMatchObject({ statusCode: 403 });
+    await expect(
+      controller.handle(
+        authenticated(
+          "POST",
+          path,
+          { origin },
+          { ...form, order_id: "invalid" },
+        ),
+      ),
+    ).resolves.toMatchObject({ statusCode: 400 });
+    expect(supportOperations.creations).toHaveLength(0);
+    await expect(
+      controller.handle(authenticated("POST", path, { origin }, form)),
+    ).resolves.toMatchObject({
+      headers: { Location: `/admin/support/${targetOrderId}` },
+      statusCode: 303,
+    });
+    expect(supportOperations.creations).toHaveLength(1);
+    expect(supportOperations.creations[0]).toMatchObject({
+      category: "OTHER",
+      priority: "HIGH",
+      message: "Synthetic internal ticket",
+      orderId: null,
+    });
+  });
+
   it("renders support detail and protects customer-visible replies with exact-origin CSRF", async () => {
     const supportOperations = new CapturingSupportOperations();
     const controller = fixture({ supportOperations });
@@ -1156,6 +1240,14 @@ describe("AdminHttpController", () => {
 
     expect(detail.statusCode).toBe(200);
     expect(detail.body).toContain("Supportfall ");
+    expect(detail.body).toContain("<dt>Kurz-ID</dt><dd>20000000-0000</dd>");
+    expect(detail.body).toContain("Supportfall erstellt");
+    expect(detail.body).toContain("Priorität geändert");
+    expect(detail.body).toContain("Normal → Hoch");
+    expect(detail.body).toContain("Supportfall geschlossen");
+    expect(detail.body).toContain("Gelöst → Geschlossen");
+    expect(detail.body).toContain("Support-Team (Sascha, 1001) ·");
+    expect(detail.body).not.toContain("Unbekannter Status");
     expect(detail.body).toContain("Für Kunden sichtbar");
     expect(detail.body).toContain("Interne Notiz");
     expect(detail.body).toContain("Status ändern");
@@ -1327,6 +1419,10 @@ describe("AdminHttpController", () => {
     ).resolves.toMatchObject({ statusCode: 403 });
 
     const staff = await fixture().handle(authenticated("GET", "/admin/staff"));
+    expect(staff.body).toContain(
+      "Die Mitarbeiter-ID wird automatisch vergeben.",
+    );
+    expect(staff.body).not.toContain('name="employee_number"');
     expect(staff.statusCode).toBe(200);
     expect(staff.body).toContain("Mitarbeiter &amp; Rollen");
     expect(staff.body).toContain('class="staff-table"');
@@ -1638,7 +1734,7 @@ const fixture = (
     readonly promotionEvidence?: boolean;
     readonly delayed?: StagingDelayedFulfillmentPort;
     readonly delayedEligible?: boolean;
-    readonly role?: "PROJECT_OWNER" | "SUPPORT";
+    readonly role?: "PROJECT_OWNER" | "SUPPORT" | "FINANCE";
     readonly passwordResetResult?:
       "COMPLETED" | "INVALID_OR_EXPIRED" | "PASSWORD_INVALID";
   } = {},
@@ -2240,12 +2336,22 @@ class CapturingControlMutation implements AdminOperationsControlMutationPort {
 }
 
 class CapturingSupportOperations implements AdminSupportOperationsPort {
+  public readonly creations: Parameters<
+    AdminSupportOperationsPort["create"]
+  >[0][] = [];
   public readonly notes: Parameters<
     AdminSupportOperationsPort["addNote"]
   >[0][] = [];
 
   public async detail() {
     return supportDetailFixture();
+  }
+
+  public async create(
+    input: Parameters<AdminSupportOperationsPort["create"]>[0],
+  ) {
+    this.creations.push(input);
+    return { detail: supportDetailFixture(), status: "OK" as const };
   }
 
   public async addNote(
@@ -2270,6 +2376,13 @@ class CapturingSupportOperations implements AdminSupportOperationsPort {
 }
 
 const supportDetailFixture = () => ({
+  operators: [
+    {
+      adminId: "operator-fixture",
+      displayName: "Sascha",
+      employeeNumber: "1001",
+    },
+  ],
   case: {
     category: "ORDER_STATUS" as const,
     closedAt: null,
@@ -2300,6 +2413,34 @@ const supportDetailFixture = () => ({
       occurredAt: new Date("2026-09-02T08:00:00.000Z"),
       toPriority: null,
       toStatus: null,
+    },
+    {
+      actorReference: "operator-fixture",
+      actorType: "OPERATOR" as const,
+      caseId: targetOrderId,
+      eventType: "PRIORITY_CHANGED" as const,
+      fromPriority: "NORMAL" as const,
+      fromStatus: null,
+      id: "50000000-0000-4000-8000-000000000002",
+      linkTargetId: null,
+      linkType: null,
+      occurredAt: new Date("2026-09-02T08:30:00.000Z"),
+      toPriority: "HIGH" as const,
+      toStatus: null,
+    },
+    {
+      actorReference: "operator-fixture",
+      actorType: "OPERATOR" as const,
+      caseId: targetOrderId,
+      eventType: "CASE_CLOSED" as const,
+      fromPriority: null,
+      fromStatus: "RESOLVED" as const,
+      id: "50000000-0000-4000-8000-000000000003",
+      linkTargetId: null,
+      linkType: null,
+      occurredAt: new Date("2026-09-02T09:00:00.000Z"),
+      toPriority: null,
+      toStatus: "CLOSED" as const,
     },
   ],
   links: [],

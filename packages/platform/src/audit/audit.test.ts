@@ -115,6 +115,9 @@ describe("audit metadata validation", () => {
   it("rejects arbitrary event types but allows approved future prefixes", () => {
     expect(validateAuditEventType("KEY_STORED")).toBe("KEY_STORED");
     expect(validateAuditEventType("PAYMENT_CAPTURED")).toBe("PAYMENT_CAPTURED");
+    expect(validateAuditEventType("SUPPORT_CASE_CREATED")).toBe(
+      "SUPPORT_CASE_CREATED",
+    );
     expect(() => validateAuditEventType("FREEFORM")).toThrow(
       "Unsupported audit event type",
     );

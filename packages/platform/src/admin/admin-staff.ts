@@ -108,7 +108,6 @@ export interface AdminStaffRepository {
       readonly firstName: string;
       readonly lastName: string;
       readonly displayName: string;
-      readonly employeeNumber: string;
       readonly emailNormalized: string | null;
       readonly role: AdminRole;
     },
@@ -201,7 +200,6 @@ export class AdminStaffService {
     await this.requireCapability(principal, "STAFF_MANAGE", correlationId);
     const firstName = boundedName(input.firstName ?? "");
     const lastName = boundedName(input.lastName ?? "");
-    const employeeNumber = parseEmployeeNumber(input.employeeNumber ?? "");
     const emailNormalized = parseOptionalEmail(input.email ?? "");
     const role = parseRole(input.role ?? "");
     const adminId = randomUUID();
@@ -210,7 +208,6 @@ export class AdminStaffService {
         adminId,
         displayName: `${firstName} ${lastName}`,
         emailNormalized,
-        employeeNumber,
         firstName,
         lastName,
         role,
@@ -468,12 +465,6 @@ const boundedName = (value: string): string => {
     parsed.length > 80 ||
     /[\u0000-\u001f\u007f]/u.test(parsed)
   )
-    throw new AdminAccessError("ADMIN_INPUT_INVALID");
-  return parsed;
-};
-const parseEmployeeNumber = (value: string): string => {
-  const parsed = value.trim();
-  if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/u.test(parsed))
     throw new AdminAccessError("ADMIN_INPUT_INVALID");
   return parsed;
 };

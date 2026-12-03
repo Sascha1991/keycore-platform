@@ -110,6 +110,22 @@ export class MailpitStagingTransport
     );
   }
 
+  public async sendSupportConfirmation(
+    emailNormalized: string,
+    caseId: string,
+  ): Promise<{ readonly status: "ACCEPTED" | "FAILED" }> {
+    if (!isSyntheticRecipient(emailNormalized)) return { status: "FAILED" };
+    return this.send(
+      emailNormalized,
+      "KeyRaNo: Ihre Supportanfrage ist eingegangen",
+      [
+        "Wir haben Ihre Supportanfrage erhalten.",
+        `Support-ID: ${caseId.slice(0, 13)}`,
+        "Den Status finden Sie in Ihrem Kundenkonto unter „Support“.",
+      ].join("\n\n"),
+    );
+  }
+
   private async send(
     recipient: string,
     subject: string,

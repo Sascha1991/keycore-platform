@@ -12,6 +12,21 @@ import {
 describe("MailpitStagingTransport", () => {
   afterEach(() => vi.unstubAllGlobals());
 
+  it("uses the short Support ID in customer confirmations", async () => {
+    const fetch = vi.fn().mockResolvedValue({ ok: true });
+    vi.stubGlobal("fetch", fetch);
+    const transport = new MailpitStagingTransport("http://mail:8025");
+    const caseId = "545111be-c18b-48fe-9202-6c23d5f81fcd";
+    await expect(
+      transport.sendSupportConfirmation("customer-a@example.test", caseId),
+    ).resolves.toEqual({ status: "ACCEPTED" });
+    const payload = JSON.parse(fetch.mock.calls[0]?.[1].body) as {
+      Text: string;
+    };
+    expect(payload.Text).toContain("Support-ID: 545111be-c18b\n");
+    expect(payload.Text).not.toContain(caseId);
+  });
+
   it("delivers a guest claim only to the internal capture sink and synthetic recipient", async () => {
     const fetch = vi.fn().mockResolvedValue({ ok: true });
     vi.stubGlobal("fetch", fetch);

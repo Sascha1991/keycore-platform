@@ -288,6 +288,20 @@ interface StaffRow {
 export class PostgresAdminStaffRepository implements AdminStaffRepository {
   public constructor(private readonly database: TransactionalQueryable) {}
 
+  public async findSupportActors(ids: readonly string[]) {
+    const result = await this.database.query<{
+      adminId: string;
+      displayName: string;
+      employeeNumber: string | null;
+    }>(
+      `SELECT id::text AS "adminId", display_name AS "displayName",
+              employee_number AS "employeeNumber"
+       FROM admin_identities WHERE id::text = ANY($1::text[])`,
+      [ids],
+    );
+    return result.rows;
+  }
+
   public async list(
     limit: number,
     after?: string,
@@ -365,14 +379,13 @@ export class PostgresAdminStaffRepository implements AdminStaffRepository {
         async (client) => {
           await client.query(
             `INSERT INTO admin_identities(id, provider, provider_subject, display_name, first_name, last_name, employee_number, email_normalized, status, created_at, updated_at)
-           VALUES ($1, 'STAGING_SYNTHETIC', $2, $3, $4, $5, $6, $7, 'ACTIVE', $8, $8)`,
+           VALUES ($1, 'STAGING_SYNTHETIC', $2, $3, $4, $5, nextval('admin_employee_number_seq')::text, $6, 'ACTIVE', $7, $7)`,
             [
               input.adminId,
               `managed-profile:${input.adminId}`,
               input.displayName,
               input.firstName,
               input.lastName,
-              input.employeeNumber,
               input.emailNormalized,
               context.at,
             ],

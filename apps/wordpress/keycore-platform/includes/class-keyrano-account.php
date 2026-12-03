@@ -105,7 +105,14 @@ final class Account
             $identity['wpUserId'], $identity['customerId'], $command
         );
         $status = is_array($payload) ? (int) ($payload['_httpStatus'] ?? 503) : 503;
-        $this->render_support_result(201 === $status ? 'CREATED' : 'FAILED', $status);
+        $case_id = $payload['case']['id'] ?? null;
+        $case_id = is_string($case_id) && preg_match('/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/iD', $case_id) ? $case_id : null;
+        $this->render_support_result(
+            201 === $status ? 'CREATED' : 'FAILED',
+            $status,
+            $case_id,
+            true === ($payload['emailAccepted'] ?? false)
+        );
     }
 
     public function handle_support_reply(): void
@@ -290,7 +297,7 @@ final class Account
         exit;
     }
 
-    private function render_support_result(string $result, int $status): never
+    private function render_support_result(string $result, int $status, ?string $case_id = null, bool $email_accepted = false): never
     {
         nocache_headers();
         header('Cache-Control: no-store, no-cache, must-revalidate, private', true);
