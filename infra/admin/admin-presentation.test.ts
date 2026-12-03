@@ -17,6 +17,10 @@ import {
   adminAuditOutcomeLabels,
   adminCapabilityLabel,
   adminCapabilityLabels,
+  adminFraudReasonLabels,
+  adminProductLifecycleLabel,
+  adminProductPlatformLabel,
+  adminProductTypeLabel,
   adminRoleLabel,
   adminRoleLabels,
   adminStaffStatusLabel,
@@ -27,6 +31,39 @@ import {
 } from "./admin-presentation.js";
 
 describe("German Admin presentation labels", () => {
+  it("only groups explicitly approved fraud signals, without disclosing rules or duplicates", () => {
+    expect(
+      adminFraudReasonLabels([
+        "PAYMENT_NOT_CONFIRMED",
+        "CUSTOMER_UNVERIFIED",
+        "INVALID_ORDER_AMOUNT",
+        "ORDER_STATE_INVALID",
+        "MANUAL_REVIEW_POLICY_MATCH",
+        "VELOCITY_ORDER_COUNT_REVIEW",
+        "VELOCITY_AMOUNT_DENY",
+        "VELOCITY_TIMESTAMP_ANOMALY",
+        "RISK_RULE_EXCEPTION",
+        "RISK_POLICY_ALLOW",
+        "KEY_RETRIEVAL_DENIED",
+        "__proto__",
+      ]),
+    ).toEqual([
+      "Zahlungsprüfung",
+      "Kontoprüfung",
+      "Bestellprüfung",
+      "Manuelle Prüfung erforderlich",
+      "Bestellmuster",
+      "Prüfdaten nicht verlässlich verfügbar",
+    ]);
+    expect(
+      adminFraudReasonLabels([
+        "RISK_POLICY_ALLOW",
+        "FRAUD_UNKNOWN",
+        "constructor",
+      ]),
+    ).toEqual([]);
+  });
+
   it("covers every authoritative role and capability without changing identifiers", () => {
     expect(Object.keys(adminRoleLabels).sort()).toEqual([...adminRoles].sort());
     expect(Object.keys(adminCapabilityLabels).sort()).toEqual(
@@ -79,8 +116,29 @@ describe("German Admin presentation labels", () => {
     );
     expect(adminAuditCodeLabel("FUTURE_REASON")).toBe("Unbekannter Vorgang");
     expect(adminStatusLabel("GRANTED")).toBe("Erteilt");
+    expect(adminStatusLabel("CONFIGURED")).toBe("Konfiguriert");
     expect(adminStatusLabel("UNKNOWN")).toBe("Unbekannt");
     expect(adminStatusLabel("FUTURE_STATUS")).toBe("Unbekannter Status");
+  });
+
+  it("uses field-specific product labels for known and unknown values", () => {
+    expect(adminProductLifecycleLabel("ACTIVE")).toBe("Aktiv");
+    expect(adminProductLifecycleLabel("UNKNOWN")).toBe(
+      "Lebenszyklus unbekannt",
+    );
+    expect(adminProductLifecycleLabel("FUTURE_LIFECYCLE")).toBe(
+      "Lebenszyklus unbekannt",
+    );
+    expect(adminProductPlatformLabel("PC")).toBe("PC");
+    expect(adminProductPlatformLabel("WINDOWS")).toBe("Windows");
+    expect(adminProductPlatformLabel("Xbox")).toBe("Xbox");
+    expect(adminProductPlatformLabel("PlayStation")).toBe("PlayStation");
+    expect(adminProductPlatformLabel("FUTURE_PLATFORM")).toBe(
+      "Plattform unbekannt",
+    );
+    expect(adminProductTypeLabel("GAME")).toBe("Spiel");
+    expect(adminProductTypeLabel("UNKNOWN")).toBe("Unbekannt");
+    expect(adminProductTypeLabel("FUTURE_TYPE")).toBe("Unbekannt");
   });
 
   it("requires every Admin audit code used by production sources to have a label", () => {

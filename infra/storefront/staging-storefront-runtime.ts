@@ -25,12 +25,14 @@ import {
   type KeyAccessAuthorizationPort,
   SupportCaseService,
   type SupportCaseRepository,
+  type PromotionRepository,
 } from "../../packages/platform/src/contracts.js";
 import { InMemoryCustomerAccountReadRepository } from "../customers/in-memory-customer-account-repository.js";
 import { DevelopmentKeyManagementProvider } from "../key-management/development-provider.js";
 import { InMemoryEncryptedKeyRepository } from "../vault/in-memory-encrypted-key-repository.js";
 import {
   StagingStorefrontBridge,
+  type StagingStorefrontBridgeOptions,
   type StagingGuestOrderClaimPort,
   type StagingStorefrontRequest,
 } from "./staging-browser-adapter.js";
@@ -82,6 +84,10 @@ export interface StagingStorefrontRuntimeDependencies {
   readonly guestOrderClaim?: StagingGuestOrderClaimPort;
   readonly invoiceDocumentProvider?: CustomerInvoiceDocumentProvider;
   readonly supportRepository?: SupportCaseRepository;
+  readonly sendSupportConfirmation?: NonNullable<
+    StagingStorefrontBridgeOptions["sendSupportConfirmation"]
+  >;
+  readonly promotions?: Pick<PromotionRepository, "quote">;
 }
 
 export const createStagingStorefrontRuntime = async (
@@ -176,6 +182,9 @@ export const createStagingStorefrontRuntime = async (
       checkout: dependencies.checkout ?? new FailClosedStagingCheckout(),
       guestOrderClaim:
         dependencies.guestOrderClaim ?? new FailClosedStagingGuestOrderClaim(),
+      ...(dependencies.promotions
+        ? { promotions: dependencies.promotions }
+        : {}),
       identityMappings: new Map([
         [config.customerAWpUserId, stagingCustomerAId],
         [config.customerBWpUserId, stagingCustomerBId],
@@ -192,6 +201,9 @@ export const createStagingStorefrontRuntime = async (
         ],
       ]),
       sharedSecret: config.sharedSecret,
+      ...(dependencies.sendSupportConfirmation
+        ? { sendSupportConfirmation: dependencies.sendSupportConfirmation }
+        : {}),
       ...(dependencies.supportRepository
         ? {
             supportService: new SupportCaseService({

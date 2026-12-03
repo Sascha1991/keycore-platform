@@ -7,6 +7,7 @@ import {
   type AdminRole,
   type AdminStaffSummary,
   type AuditOutcome,
+  type FraudRiskReasonCode,
   type FulfillmentDeliveryState,
   type FulfillmentRetrievalState,
   type FulfillmentStatus,
@@ -47,6 +48,9 @@ export const adminCapabilityLabels = {
   STAFF_MANAGE: "Mitarbeiter verwalten",
   STAFF_VIEW: "Mitarbeiter anzeigen",
   SUPPLIER_VIEW: "Lieferanten anzeigen",
+  SUPPLIER_MANAGE: "Lieferanten verwalten",
+  PROMOTION_VIEW: "Rabatte und Kampagnen anzeigen",
+  PROMOTION_MANAGE: "Rabatte und Kampagnen verwalten",
   SUPPORT_MANAGE: "Supportfälle bearbeiten",
   SUPPORT_VIEW: "Supportfälle anzeigen",
 } as const satisfies Readonly<Record<AdminCapability, string>>;
@@ -95,11 +99,21 @@ type AdminPresentationStatus =
   | "ALLOW"
   | "CURRENT"
   | "CUSTOM"
+  | "CONFIGURED"
   | "DEFAULT"
   | "DENY"
   | "GRANTED"
+  | "LINUX"
+  | "MACOS"
+  | "MOBILE"
+  | "NINTENDO"
   | "NONE"
-  | "UNKNOWN";
+  | "PC"
+  | "PLAYSTATION"
+  | "UNKNOWN"
+  | "WEB"
+  | "WINDOWS"
+  | "XBOX";
 
 export const adminStatusLabels = {
   ACTIVE: "Aktiv",
@@ -112,6 +126,7 @@ export const adminStatusLabels = {
   CAPTURED: "Erfasst",
   CLAIMED: "Zugeordnet",
   COMPLETED: "Abgeschlossen",
+  CONFIGURED: "Konfiguriert",
   CREATED: "Angelegt",
   CURRENT: "Aktuell",
   CUSTOM: "Individuell",
@@ -128,19 +143,25 @@ export const adminStatusLabels = {
   GRANTED: "Erteilt",
   IN_FLIGHT: "In Bearbeitung",
   IN_PROGRESS: "In Bearbeitung",
+  LINUX: "Linux",
+  MACOS: "macOS",
   MANUAL_REVIEW: "Manuelle Prüfung",
   MANUAL_REVIEW_REQUIRED: "Manuelle Prüfung erforderlich",
+  MOBILE: "Mobil",
+  NINTENDO: "Nintendo",
   NOT_AVAILABLE: "Nicht verfügbar",
   NOT_EVALUATED: "Nicht bewertet",
   NOT_READY: "Nicht bereit",
   NOT_STARTED: "Nicht begonnen",
   NONE: "Keine",
   PARTIALLY_REFUNDED: "Teilweise erstattet",
+  PC: "PC",
   PAYMENT_AUTHORIZED: "Zahlung autorisiert",
   PAYMENT_CAPTURED: "Zahlung erfasst",
   PENDING: "Ausstehend",
   PROCUREMENT_IN_PROGRESS: "Beschaffung läuft",
   PROCUREMENT_PENDING: "Beschaffung ausstehend",
+  PLAYSTATION: "PlayStation",
   READY: "Bereit",
   REFUND_PENDING: "Erstattung ausstehend",
   REFUNDED: "Erstattet",
@@ -151,6 +172,9 @@ export const adminStatusLabels = {
   REVOKED: "Widerrufen",
   SUCCEEDED: "Erfolgreich",
   UNKNOWN: "Unbekannt",
+  WEB: "Web",
+  WINDOWS: "Windows",
+  XBOX: "Xbox",
 } as const satisfies Readonly<Record<AdminPresentationStatus, string>>;
 
 type FixedAuditEventType = (typeof auditEventTypes)[number];
@@ -161,6 +185,7 @@ export const adminAuditEventTypeLabels = {
   AUDIT_QUERY_DENIED: "Audit-Abfrage abgelehnt",
   AUDIT_QUERY_EXECUTED: "Audit-Abfrage ausgeführt",
   AUTH_SECURITY_EVENT: "Anmelde- und Sicherheitsereignis",
+  FRAUD_MANUAL_REVIEW_RESOLVED: "Betrugsprüfung entschieden",
   HEALTH: "Systemzustand",
   KEY_ACCESS_DENIED: "Produktschlüsselzugriff abgelehnt",
   KEY_RETIRED: "Produktschlüssel stillgelegt",
@@ -176,13 +201,19 @@ export const adminAuditEventTypeLabels = {
 } as const satisfies Readonly<Record<FixedAuditEventType, string>>;
 
 export const knownAdminAuditCodes = [
+  "FRAUD_REVIEW_APPROVED",
+  "FRAUD_REVIEW_REJECTED",
   "ADMIN_ACCESS_DENIED",
   "ADMIN_AUDIT_VIEWED",
   "ADMIN_AUTHENTICATED",
   "ADMIN_DASHBOARD_VIEWED",
+  "ADMIN_CUSTOMER_DETAIL_VIEWED",
   "ADMIN_CUSTOMERS_VIEWED",
   "ADMIN_FINANCE_VIEWED",
+  "ADMIN_FINANCE_EXPORTED",
   "ADMIN_FRAUD_VIEWED",
+  "ADMIN_FRAUD_DETAIL_VIEWED",
+  "ADMIN_FRAUD_ORDER_CONTEXT_VIEWED",
   "ADMIN_INPUT_INVALID",
   "ADMIN_KEY_NOT_AVAILABLE",
   "ADMIN_KEY_REVEAL_DENIED",
@@ -195,20 +226,39 @@ export const knownAdminAuditCodes = [
   "ADMIN_NOTIFICATIONS_VIEWED",
   "ADMIN_PERMISSION_GRANTED",
   "ADMIN_PERMISSION_REVOKED",
+  "ADMIN_PRODUCT_DETAIL_VIEWED",
   "ADMIN_RESOURCE_UNAVAILABLE",
+  "ADMIN_PROMOTION_ACCESS_DENIED",
+  "ADMIN_PROMOTION_CREATED",
+  "ADMIN_PROMOTION_LIFECYCLE_CHANGED",
+  "ADMIN_PROMOTION_PRODUCT_ADDED",
+  "ADMIN_PROMOTION_PRODUCT_REMOVED",
+  "ADMIN_PROMOTION_UPDATED",
   "ADMIN_ROLE_CHANGED",
+  "ADMIN_ROLE_ASSIGNMENT_DENIED",
+  "ADMIN_PASSWORD_AUTHENTICATED",
   "ADMIN_PRODUCTS_VIEWED",
   "ADMIN_REPORTS_VIEWED",
+  "ADMIN_REPORTS_EXPORTED",
+  "ADMIN_REPORT_RECORDS_VIEWED",
   "ADMIN_SELF_DISABLE_DENIED",
   "ADMIN_SELF_ESCALATION_DENIED",
   "ADMIN_SESSION_INVALID",
   "ADMIN_SESSION_UNAVAILABLE",
   "ADMIN_STAFF_CREATED",
+  "ADMIN_STAFF_PROFILE_UPDATED",
+  "ADMIN_STAFF_PROFILE_PROTECTED",
+  "ADMIN_STAFF_DELETED",
+  "ADMIN_STAFF_DELETE_DENIED",
+  "ADMIN_PASSWORD_RESET_REQUESTED",
+  "ADMIN_PASSWORD_RESET_DELIVERY_FAILED",
+  "ADMIN_PASSWORD_RESET_COMPLETED",
   "ADMIN_STAFF_DETAIL_VIEWED",
   "ADMIN_STAFF_DISABLED",
   "ADMIN_STAFF_ENABLED",
   "ADMIN_STAFF_LIST_VIEWED",
   "ADMIN_STAFF_REACTIVATED",
+  "ADMIN_SUPPLIER_DETAIL_VIEWED",
   "ADMIN_SUPPLIERS_VIEWED",
   "ADMIN_SUPPORT_VIEWED",
 ] as const;
@@ -216,13 +266,20 @@ export const knownAdminAuditCodes = [
 type KnownAdminAuditCode = (typeof knownAdminAuditCodes)[number];
 
 export const adminAuditCodeLabels = {
+  FRAUD_REVIEW_APPROVED: "Betrugsprüfung freigegeben",
+  FRAUD_REVIEW_REJECTED: "Betrugsprüfung abgelehnt",
   ADMIN_ACCESS_DENIED: "Admin-Zugriff abgelehnt",
   ADMIN_AUDIT_VIEWED: "Audit-Protokoll aufgerufen",
   ADMIN_AUTHENTICATED: "Admin-Anmeldung erfolgreich",
   ADMIN_DASHBOARD_VIEWED: "Übersicht aufgerufen",
+  ADMIN_CUSTOMER_DETAIL_VIEWED: "Kundendetail aufgerufen",
   ADMIN_CUSTOMERS_VIEWED: "Kundenliste aufgerufen",
   ADMIN_FINANCE_VIEWED: "Finanzübersicht aufgerufen",
+  ADMIN_FINANCE_EXPORTED: "Finanzübersicht exportiert",
   ADMIN_FRAUD_VIEWED: "Betrugsprüfungen aufgerufen",
+  ADMIN_FRAUD_DETAIL_VIEWED: "Betrugsprüfung im Detail aufgerufen",
+  ADMIN_FRAUD_ORDER_CONTEXT_VIEWED:
+    "Bestellkontext zur Betrugsprüfung aufgerufen",
   ADMIN_INPUT_INVALID: "Ungültige Admin-Eingabe",
   ADMIN_KEY_NOT_AVAILABLE: "Produktschlüssel nicht verfügbar",
   ADMIN_KEY_REVEAL_DENIED: "Produktschlüsselzugriff abgelehnt",
@@ -235,20 +292,41 @@ export const adminAuditCodeLabels = {
   ADMIN_NOTIFICATIONS_VIEWED: "Benachrichtigungen aufgerufen",
   ADMIN_PERMISSION_GRANTED: "Berechtigung erteilt",
   ADMIN_PERMISSION_REVOKED: "Berechtigung widerrufen",
+  ADMIN_PRODUCT_DETAIL_VIEWED: "Produktdetail aufgerufen",
   ADMIN_RESOURCE_UNAVAILABLE: "Admin-Ressource nicht verfügbar",
+  ADMIN_PROMOTION_ACCESS_DENIED: "Kampagnenzugriff abgelehnt",
+  ADMIN_PROMOTION_CREATED: "Kampagne angelegt",
+  ADMIN_PROMOTION_LIFECYCLE_CHANGED: "Kampagnenstatus geändert",
+  ADMIN_PROMOTION_PRODUCT_ADDED: "Kampagnenprodukt hinzugefügt",
+  ADMIN_PROMOTION_PRODUCT_REMOVED: "Kampagnenprodukt entfernt",
+  ADMIN_PROMOTION_UPDATED: "Kampagne geändert",
   ADMIN_ROLE_CHANGED: "Mitarbeiterrolle geändert",
+  ADMIN_ROLE_ASSIGNMENT_DENIED: "Rollenzuweisung abgelehnt",
+  ADMIN_PASSWORD_AUTHENTICATED: "Passwortanmeldung erfolgreich",
   ADMIN_PRODUCTS_VIEWED: "Produktkatalog aufgerufen",
   ADMIN_REPORTS_VIEWED: "Berichte aufgerufen",
+  ADMIN_REPORTS_EXPORTED: "Bericht als PDF exportiert",
+  ADMIN_REPORT_RECORDS_VIEWED: "Berichtsdatensätze aufgerufen",
   ADMIN_SELF_DISABLE_DENIED: "Eigene Deaktivierung abgelehnt",
   ADMIN_SELF_ESCALATION_DENIED: "Eigene Rechteausweitung abgelehnt",
   ADMIN_SESSION_INVALID: "Admin-Sitzung ungültig",
   ADMIN_SESSION_UNAVAILABLE: "Admin-Sitzung nicht verfügbar",
   ADMIN_STAFF_CREATED: "Mitarbeiter angelegt",
+  ADMIN_STAFF_PROFILE_UPDATED: "Mitarbeiter-Stammdaten geändert",
+  ADMIN_STAFF_PROFILE_PROTECTED:
+    "Änderung einer geschützten Anmeldekennung abgelehnt",
+  ADMIN_STAFF_DELETED: "Deaktivierten Mitarbeiter gelöscht",
+  ADMIN_STAFF_DELETE_DENIED: "Löschen eines Mitarbeiters abgelehnt",
+  ADMIN_PASSWORD_RESET_REQUESTED: "Kennwort-Link angefordert",
+  ADMIN_PASSWORD_RESET_DELIVERY_FAILED:
+    "Versand des Kennwort-Links fehlgeschlagen",
+  ADMIN_PASSWORD_RESET_COMPLETED: "Kennwort neu vergeben",
   ADMIN_STAFF_DETAIL_VIEWED: "Mitarbeiterdetails aufgerufen",
   ADMIN_STAFF_DISABLED: "Mitarbeiter deaktiviert",
   ADMIN_STAFF_ENABLED: "Mitarbeiter reaktiviert",
   ADMIN_STAFF_LIST_VIEWED: "Mitarbeiterliste aufgerufen",
   ADMIN_STAFF_REACTIVATED: "Mitarbeiter reaktiviert",
+  ADMIN_SUPPLIER_DETAIL_VIEWED: "Lieferantendetail aufgerufen",
   ADMIN_SUPPLIERS_VIEWED: "Lieferantenliste aufgerufen",
   ADMIN_SUPPORT_VIEWED: "Supportfälle aufgerufen",
 } as const satisfies Readonly<Record<KnownAdminAuditCode, string>>;
@@ -311,6 +389,58 @@ export const adminStatusLabel = (status: string): string =>
     ? adminStatusLabels[status]
     : "Unbekannter Status";
 
+const adminProductLifecycleLabels = {
+  ACTIVE: "Aktiv",
+  ACTIVE_CANDIDATE: "Aktiver Kandidat",
+  INACTIVE: "Inaktiv",
+  IN_STOCK: "Verfügbar",
+  LIMITED: "Begrenzt verfügbar",
+  OUT_OF_STOCK: "Nicht verfügbar",
+  PREORDER: "Vorbestellung",
+  REJECTED: "Abgelehnt",
+  REVIEW_REQUIRED: "Prüfung erforderlich",
+  UNKNOWN: "Lebenszyklus unbekannt",
+} as const;
+
+const adminProductPlatformLabels = {
+  LINUX: "Linux",
+  MACOS: "macOS",
+  MOBILE: "Mobil",
+  NINTENDO: "Nintendo",
+  PC: "PC",
+  PLAYSTATION: "PlayStation",
+  UNKNOWN: "Plattform unbekannt",
+  WEB: "Web",
+  WINDOWS: "Windows",
+  XBOX: "Xbox",
+} as const;
+
+const adminProductTypeLabels = {
+  DLC: "Zusatzinhalt",
+  GAME: "Spiel",
+  GIFT_CARD: "Geschenkkarte",
+  SOFTWARE: "Software",
+  SUBSCRIPTION: "Abonnement",
+  UNKNOWN: "Unbekannt",
+} as const;
+
+export const adminProductLifecycleLabel = (value: string): string =>
+  hasOwn(adminProductLifecycleLabels, value)
+    ? adminProductLifecycleLabels[value]
+    : "Lebenszyklus unbekannt";
+
+export const adminProductPlatformLabel = (value: string): string => {
+  const normalized = value.toUpperCase();
+  return hasOwn(adminProductPlatformLabels, normalized)
+    ? adminProductPlatformLabels[normalized]
+    : "Plattform unbekannt";
+};
+
+export const adminProductTypeLabel = (value: string): string =>
+  hasOwn(adminProductTypeLabels, value)
+    ? adminProductTypeLabels[value]
+    : "Unbekannt";
+
 export const adminAuditEventTypeLabel = (eventType: string): string => {
   if (hasOwn(adminAuditEventTypeLabels, eventType))
     return adminAuditEventTypeLabels[eventType];
@@ -329,10 +459,41 @@ export const adminAuditCodeLabel = (code: string): string => {
     : "Unbekannter Vorgang";
 };
 
+const fraudReasonCategories = {
+  RISK_POLICY_ALLOW: null,
+  PAYMENT_NOT_CONFIRMED: "Zahlungsprüfung",
+  ORDER_STATE_INVALID: "Bestellprüfung",
+  INVALID_ORDER_AMOUNT: "Bestellprüfung",
+  CURRENCY_UNSUPPORTED: "Bestellprüfung",
+  CUSTOMER_UNVERIFIED: "Kontoprüfung",
+  MANUAL_REVIEW_POLICY_MATCH: "Manuelle Prüfung erforderlich",
+  RISK_RULE_EXCEPTION: "Prüfdaten nicht verlässlich verfügbar",
+  RISK_FACTS_UNAVAILABLE: "Prüfdaten nicht verlässlich verfügbar",
+  VELOCITY_ORDER_COUNT_REVIEW: "Bestellmuster",
+  VELOCITY_ORDER_COUNT_DENY: "Bestellmuster",
+  VELOCITY_AMOUNT_REVIEW: "Bestellmuster",
+  VELOCITY_AMOUNT_DENY: "Bestellmuster",
+  VELOCITY_SIGNAL_UNAVAILABLE: "Prüfdaten nicht verlässlich verfügbar",
+  VELOCITY_TIMESTAMP_ANOMALY: "Prüfdaten nicht verlässlich verfügbar",
+} as const satisfies Readonly<Record<FraudRiskReasonCode, string | null>>;
+
+export const adminFraudReasonLabels = (
+  codes: readonly string[],
+): readonly string[] => {
+  const categories = new Set<string>();
+  for (const code of codes) {
+    if (!hasOwn(fraudReasonCategories, code)) continue;
+    const category = fraudReasonCategories[code];
+    if (category) categories.add(category);
+  }
+  return [...categories];
+};
+
 export const adminEntityTypeLabel = (entityType: string): string => {
   if (entityType === "ADMIN_IDENTITY") return "Mitarbeiter";
   if (entityType === "ADMIN_PORTAL") return "Admin-Bereich";
   if (entityType === "ORDER") return "Bestellung";
+  if (entityType === "FRAUD_RISK") return "Risikoprüfung";
   return "Objekt";
 };
 

@@ -3,23 +3,32 @@ import { createServer, type IncomingMessage } from "node:http";
 
 import {
   AdminAuthenticationService,
+  AdminPasswordAuthenticationService,
+  AdminPasswordResetService,
   AdminOperationsService,
+  AdminPromotionService,
+  AdminSupplierService,
   AdminOrderService,
   AdminStaffService,
 } from "../packages/platform/src/contracts.js";
 import { AdminHttpController } from "../infra/admin/admin-http.js";
 import { AdminOperationsControlMutation } from "../infra/admin/admin-operations-control.js";
 import { AdminSupportOperations } from "../infra/admin/admin-support-operations.js";
+import { PostgresStagingFraudDecisions } from "../infra/admin/staging-fraud-decisions.js";
 import {
   PostgresTransactionBoundary,
   createPostgresPool,
 } from "../infra/postgres/client.js";
 import {
   PostgresAdminOrderReadRepository,
+  PostgresAdminPasswordCredentialRepository,
+  PostgresAdminPasswordResetRepository,
   PostgresAdminSessionRepository,
   PostgresAdminStaffRepository,
 } from "../infra/postgres/admin-repositories.js";
 import { PostgresAdminOperationsRepository } from "../infra/postgres/admin-operations-repository.js";
+import { PostgresAdminSupplierMutationRepository } from "../infra/postgres/admin-supplier-repository.js";
+import { PostgresPromotionRepository } from "../infra/postgres/promotion-repository.js";
 import { PostgresOperationsControlRepository } from "../infra/postgres/operations-control-repositories.js";
 import { PostgresSupportCaseRepository } from "../infra/postgres/support-case-repositories.js";
 import { PostgresAuditEventRepository } from "../infra/postgres/repositories.js";
@@ -51,6 +60,7 @@ const pool = createPostgresPool({
 });
 const database = new PostgresTransactionBoundary(pool);
 const audit = new PostgresAuditEventRepository(database);
+const supplierMutations = new PostgresAdminSupplierMutationRepository(database);
 const preflightEnvironment = {
   ...process.env,
   KEYCORE_DATABASE_URL: internalDatabaseUrl(
@@ -66,23 +76,38 @@ const preflight = new StagingPreflightService().verify(
     preflightEnvironment.KEYCORE_DATABASE_URL,
   ),
 );
+const mailpit = new MailpitStagingTransport(
+  required("KEYCORE_STAGING_MAILPIT_URL"),
+  allowedOrigin,
+);
 const delayedFulfillment =
   preflight.status === "READY"
     ? new PostgresStagingDelayedFulfillment({
         database,
         masterKeyMaterialBase64: required("KEYCORE_FULFILLMENT_MASTER_KEY"),
         masterKeyVersion: required("KEYCORE_FULFILLMENT_MASTER_KEY_ID"),
-        notification: new MailpitStagingTransport(
-          required("KEYCORE_STAGING_MAILPIT_URL"),
-        ),
+        notification: mailpit,
         syntheticKey: required("KEYRANO_STAGING_SYNTHETIC_KEY"),
       })
     : undefined;
+const staffRepository = new PostgresAdminStaffRepository(database);
 const controller = new AdminHttpController(
   new AdminAuthenticationService(
     new PostgresAdminSessionRepository(database),
     audit,
     required("KEYRANO_STAGING_ADMIN_SESSION_HASH_SECRET"),
+    "STAGING",
+  ),
+  new AdminPasswordAuthenticationService(
+    new PostgresAdminPasswordCredentialRepository(database),
+    audit,
+    required("KEYRANO_STAGING_ADMIN_SESSION_HASH_SECRET"),
+    "STAGING",
+  ),
+  new AdminPasswordResetService(
+    new PostgresAdminPasswordResetRepository(database),
+    mailpit,
+    audit,
     "STAGING",
   ),
   new AdminOrderService(
@@ -92,7 +117,7 @@ const controller = new AdminHttpController(
     "STAGING",
   ),
   new AdminStaffService(
-    new PostgresAdminStaffRepository(database),
+    staffRepository,
     audit,
     required("KEYRANO_STAGING_ADMIN_CURSOR_SECRET"),
     "STAGING",
@@ -118,8 +143,19 @@ const controller = new AdminHttpController(
       new PostgresSupportCaseRepository(database),
       audit,
       "STAGING",
+      (ids) => staffRepository.findSupportActors(ids),
     ),
   ),
+  new AdminSupplierService(supplierMutations, audit, "STAGING"),
+  new AdminPromotionService(
+    new PostgresPromotionRepository(database),
+    audit,
+    "STAGING",
+  ),
+  preflight.status === "READY" &&
+    process.env.KEYRANO_STAGING_FRAUD_DECISIONS_ENABLED === "true"
+    ? new PostgresStagingFraudDecisions(database)
+    : undefined,
 );
 const css = await readFile(
   new URL("../apps/admin/assets/admin.css", import.meta.url),

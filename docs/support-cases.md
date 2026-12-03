@@ -62,7 +62,28 @@ timestamps. They do not expose internal priority, source, correlation ID or
 record version. Customer detail loads only `CUSTOMER_VISIBLE` messages at the
 repository SQL boundary and filters visibility again in application code.
 
+The storefront displays the first 12 hexadecimal characters of the case UUID
+in `xxxxxxxx-xxxx` format after successful creation, in the customer's support
+list, and in the case detail. The admin case detail shows it as `Kurz-ID`.
+Admin search accepts this short reference and
+lists all matching cases. Links and ownership checks use the full UUID. On staging it sends a
+confirmation with that ID through the internal Mailpit
+transport to the authenticated customer's stored synthetic address. If
+Mailpit does not accept the message, the case remains available and the
+confirmation reports the failed email separately.
+
 ## Operator Boundary
+
+The staging Admin Panel offers ticket creation to staff with `SUPPORT_MANAGE`.
+The case starts open and the first note is internal. An optional order ID is
+resolved by KeyCore, and the customer is derived from the order's stored
+ownership. Creation records the case event and the existing support audit event.
+
+The admin activity timeline shows persisted event types, actor roles and
+timestamps. Operator entries show the staff display name and employee number
+from the linked staff record where available. Status and priority changes also show their previous and new
+values. Message contents and visibility labels are shown in the separate
+message history.
 
 Operator actions require `SupportOperatorAuthorityPort`. The default production
 authority fails closed. Request-supplied `operatorId`, `isAdmin`, `priority` or

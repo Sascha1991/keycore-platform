@@ -6,6 +6,9 @@ import {
 } from "../infra/postgres/client.js";
 import { PostgresCustomerAccountReadRepository } from "../infra/postgres/customer-account-repositories.js";
 import { PostgresSupportCaseRepository } from "../infra/postgres/support-case-repositories.js";
+import { PostgresCustomerOrderIdentityRepository } from "../infra/postgres/customer-order-identity-repositories.js";
+import type { CustomerId } from "../packages/platform/src/contracts.js";
+import { PostgresPromotionRepository } from "../infra/postgres/promotion-repository.js";
 import { createPostgresStagingCheckout } from "../infra/storefront/staging-checkout.js";
 import { createPostgresStagingGuestOrderClaim } from "../infra/storefront/staging-guest-claim.js";
 import { MailpitStagingTransport } from "../infra/storefront/staging-mailpit.js";
@@ -69,6 +72,7 @@ for (const signal of ["SIGINT", "SIGTERM"] as const) {
 
 async function dependencies() {
   const database = new PostgresTransactionBoundary(databasePool);
+  const customers = new PostgresCustomerOrderIdentityRepository(database);
   const mailpit = new MailpitStagingTransport(
     required("KEYCORE_STAGING_MAILPIT_URL"),
   );
@@ -81,7 +85,14 @@ async function dependencies() {
       guestClaimDelivery: mailpit,
     }),
     guestOrderClaim: createPostgresStagingGuestOrderClaim(database),
+    promotions: new PostgresPromotionRepository(database),
     supportRepository: new PostgresSupportCaseRepository(database),
+    sendSupportConfirmation: async (customerId: CustomerId, caseId: string) => {
+      const customer = await customers.findCustomerById(customerId);
+      return customer
+        ? mailpit.sendSupportConfirmation(customer.emailNormalized, caseId)
+        : { status: "FAILED" as const };
+    },
   };
 }
 

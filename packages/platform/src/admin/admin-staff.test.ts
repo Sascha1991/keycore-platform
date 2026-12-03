@@ -99,7 +99,6 @@ describe("Admin staff authorization", () => {
       owner,
       {
         email: " Staff.Example@Example.Test ",
-        employeeNumber: "STAFF-002",
         firstName: " Ada ",
         lastName: " Lovelace ",
         role: "FINANCE",
@@ -109,9 +108,60 @@ describe("Admin staff authorization", () => {
     expect(fixture.repository.created[0]).toMatchObject({
       displayName: "Ada Lovelace",
       emailNormalized: "staff.example@example.test",
-      employeeNumber: "STAFF-002",
       role: "FINANCE",
     });
+  });
+
+  it("enforces assignable roles on both profile creation and role changes", async () => {
+    const fixture = serviceFixture();
+    const delegated = {
+      ...principal("SUPPORT"),
+      individualCapabilities: ["STAFF_MANAGE" as const, "ROLE_ASSIGN" as const],
+    };
+    const values = {
+      firstName: "Ada",
+      lastName: "Lovelace",
+      email: "ada@example.test",
+      role: "PROJECT_OWNER",
+    };
+    await expect(
+      fixture.service.create(delegated, values, requestId),
+    ).rejects.toMatchObject({ reasonCode: "ADMIN_ACCESS_DENIED" });
+    await expect(
+      fixture.service.create(
+        {
+          ...delegated,
+          individualCapabilities: ["STAFF_MANAGE"],
+        },
+        { ...values, role: "SUPPORT" },
+        requestId,
+      ),
+    ).rejects.toMatchObject({ reasonCode: "ADMIN_ACCESS_DENIED" });
+    await expect(
+      fixture.service.changeRole(delegated, targetId, "FINANCE", requestId),
+    ).rejects.toMatchObject({ reasonCode: "ADMIN_ACCESS_DENIED" });
+    await expect(
+      fixture.service.changeRole(
+        delegated,
+        delegated.adminId,
+        "SUPPORT",
+        requestId,
+      ),
+    ).rejects.toMatchObject({ reasonCode: "ADMIN_ACCESS_DENIED" });
+    expect(fixture.repository.created).toHaveLength(0);
+    expect(fixture.audit.events.map((event) => event.reasonCode)).toEqual([
+      "ADMIN_ROLE_ASSIGNMENT_DENIED",
+      "ADMIN_ROLE_ASSIGNMENT_DENIED",
+      "ADMIN_ROLE_ASSIGNMENT_DENIED",
+      "ADMIN_SELF_ESCALATION_DENIED",
+    ]);
+    await expect(
+      fixture.service.create(
+        delegated,
+        { ...values, role: "SUPPORT" },
+        requestId,
+      ),
+    ).resolves.toEqual(expect.any(String));
   });
 
   it("treats idempotent mutations as safe and propagates last-owner protection", async () => {
@@ -195,16 +245,23 @@ const serviceFixture = (
       return mutationResult;
     },
     created,
+    deleteDisabledProfile: async () => mutationResult,
     findDetail: async () => null,
     grantPermission: async (_id, capability) => {
       grants.push(capability);
       return mutationResult;
     },
     grants,
-    list: async () => [],
+    list: async () => ({
+      staff: [],
+      totalCount: 0,
+      metrics: { total: 0, active: 0, additional: 0, roles: {} },
+      activity: [],
+    }),
     listAudit: async () => ({ entries: [] }),
     revokePermission: async () => mutationResult,
     setStatus: async () => mutationResult,
+    updateProfile: async () => mutationResult,
   };
   return {
     audit,

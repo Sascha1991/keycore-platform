@@ -1,3 +1,5 @@
+import { randomUUID } from "node:crypto";
+
 import type {
   AdminDashboard,
   AdminAuditEntry,
@@ -6,13 +8,19 @@ import type {
   AdminOrderFilters,
   AdminOrderPage,
   AdminOrderReadRepository,
+  AdminOrderSummary,
   AdminRole,
   AdminStaffDetail,
+  AdminStaffListInput,
+  AdminStaffPage,
   AdminStaffMutationResult,
   AdminStaffRepository,
   AdminStaffSummary,
   AdminMutationContext,
   AdminSessionRepository,
+  AdminPasswordCredentialRepository,
+  AdminPasswordResetRepository,
+  StoredAdminPasswordCredential,
   OrderId,
   StoredAdminSession,
 } from "../../packages/platform/src/contracts.js";
@@ -26,8 +34,11 @@ import type { Queryable, TransactionalQueryable } from "./client.js";
 
 interface OrderSummaryRow {
   readonly id: string;
+  readonly operator_reference: string;
+  readonly customer_access_confirmed: boolean;
   readonly customer_email: string | null;
   readonly product_title: string;
+  readonly product_platform: string;
   readonly quantity: number;
   readonly customer_amount_minor: string;
   readonly currency: string;
@@ -114,6 +125,172 @@ export class PostgresAdminSessionRepository implements AdminSessionRepository {
   }
 }
 
+export class PostgresAdminPasswordCredentialRepository implements AdminPasswordCredentialRepository {
+  public constructor(private readonly database: TransactionalQueryable) {}
+
+  public async findByEmail(
+    emailNormalized: string,
+  ): Promise<StoredAdminPasswordCredential | null> {
+    const result = await this.database.query<{
+      readonly admin_id: string;
+      readonly identity_status: StoredAdminPasswordCredential["identityStatus"];
+      readonly password_hash: string;
+    }>(
+      `SELECT identity.id::text AS admin_id,
+              identity.status AS identity_status,
+              credential.password_hash
+       FROM admin_identities identity
+       JOIN admin_password_credentials credential ON credential.admin_id = identity.id
+       WHERE identity.email_normalized = $1`,
+      [emailNormalized],
+    );
+    const row = result.rows[0];
+    return row
+      ? {
+          adminId: row.admin_id,
+          identityStatus: row.identity_status,
+          passwordHash: row.password_hash,
+        }
+      : null;
+  }
+
+  public async issueSession(
+    input: Parameters<AdminPasswordCredentialRepository["issueSession"]>[0],
+  ): Promise<boolean> {
+    return this.database.transaction(async (client) => {
+      const identity = await client.query(
+        `SELECT 1 FROM admin_identities WHERE id = $1 AND email_normalized = $2 AND status = 'ACTIVE' FOR UPDATE`,
+        [input.adminId, input.emailNormalized],
+      );
+      if (!identity.rowCount) return false;
+      const result = await client.query(
+        `INSERT INTO admin_sessions(id, admin_id, session_hash, assurance, issued_at, expires_at)
+         SELECT $1, admin_id, $3, 'STAGING_SYNTHETIC', $4, $5
+         FROM admin_password_credentials WHERE admin_id = $2 AND password_hash = $6`,
+        [
+          randomUUID(),
+          input.adminId,
+          input.sessionHash,
+          input.issuedAt,
+          input.expiresAt,
+          input.passwordHash,
+        ],
+      );
+      return result.rowCount === 1;
+    });
+  }
+}
+
+export class PostgresAdminPasswordResetRepository implements AdminPasswordResetRepository {
+  public constructor(private readonly database: TransactionalQueryable) {}
+
+  public async begin(
+    input: Parameters<AdminPasswordResetRepository["begin"]>[0],
+  ): ReturnType<AdminPasswordResetRepository["begin"]> {
+    return this.database.transaction(async (client) => {
+      const identity = await client.query<{
+        readonly admin_id: string;
+        readonly email_normalized: string;
+      }>(
+        `SELECT identity.id::text AS admin_id, identity.email_normalized
+         FROM admin_identities identity
+         WHERE identity.email_normalized = $1 AND identity.status = 'ACTIVE'
+           AND (
+             ($2::uuid IS NULL AND EXISTS (SELECT 1 FROM admin_password_credentials credential WHERE credential.admin_id = identity.id))
+             OR ($2::uuid = identity.id AND identity.provider = 'STAGING_SYNTHETIC'
+               AND EXISTS (SELECT 1 FROM admin_role_assignments role WHERE role.admin_id = identity.id AND role.revoked_at IS NULL))
+           )
+         FOR UPDATE OF identity`,
+        [input.emailNormalized, input.targetAdminId ?? null],
+      );
+      const row = identity.rows[0];
+      if (!row) return { status: "IGNORED" };
+
+      const recent = await client.query(
+        `SELECT 1 FROM admin_password_reset_requests
+         WHERE admin_id = $1 AND issued_at >= $2
+         LIMIT 1`,
+        [row.admin_id, input.throttleSince],
+      );
+      if (recent.rowCount !== 0) return { status: "THROTTLED" };
+
+      await client.query(
+        `UPDATE admin_password_reset_requests
+         SET invalidated_at = $2
+         WHERE admin_id = $1 AND consumed_at IS NULL AND invalidated_at IS NULL`,
+        [row.admin_id, input.issuedAt],
+      );
+      await client.query(
+        `INSERT INTO admin_password_reset_requests(
+           id, admin_id, token_hash, issued_at, expires_at
+         ) VALUES ($1, $2, $3, $4, $5)`,
+        [
+          input.resetId,
+          row.admin_id,
+          input.tokenHash,
+          input.issuedAt,
+          input.expiresAt,
+        ],
+      );
+      return {
+        adminId: row.admin_id,
+        emailNormalized: row.email_normalized,
+        status: "ISSUED",
+      };
+    });
+  }
+
+  public async complete(
+    input: Parameters<AdminPasswordResetRepository["complete"]>[0],
+  ): ReturnType<AdminPasswordResetRepository["complete"]> {
+    return this.database.transaction(async (client) => {
+      // Take the identity lock before the reset lock, as issuance and profile changes do.
+      const identity = await client.query(
+        `SELECT identity.id FROM admin_identities identity
+         JOIN admin_password_reset_requests request ON request.admin_id = identity.id
+         WHERE request.token_hash = $1 AND identity.status = 'ACTIVE'
+         FOR UPDATE OF identity`,
+        [input.tokenHash],
+      );
+      if (!identity.rowCount) return null;
+      const reset = await client.query<{ readonly admin_id: string }>(
+        `SELECT request.admin_id::text
+         FROM admin_password_reset_requests request
+         JOIN admin_identities identity ON identity.id = request.admin_id
+         WHERE request.token_hash = $1
+           AND request.consumed_at IS NULL
+           AND request.invalidated_at IS NULL
+           AND request.expires_at > $2
+           AND identity.status = 'ACTIVE'
+         FOR UPDATE OF request`,
+        [input.tokenHash, input.completedAt],
+      );
+      const row = reset.rows[0];
+      if (!row) return null;
+
+      await client.query(
+        `INSERT INTO admin_password_credentials(admin_id, password_hash, created_at, updated_at)
+         VALUES ($1, $2, $3, $3) ON CONFLICT (admin_id)
+         DO UPDATE SET password_hash = EXCLUDED.password_hash, updated_at = EXCLUDED.updated_at`,
+        [row.admin_id, input.passwordHash, input.completedAt],
+      );
+      await client.query(
+        `UPDATE admin_password_reset_requests
+         SET consumed_at = $2
+         WHERE token_hash = $1`,
+        [input.tokenHash, input.completedAt],
+      );
+      await client.query(
+        `UPDATE admin_sessions
+         SET revoked_at = COALESCE(revoked_at, $2)
+         WHERE admin_id = $1 AND revoked_at IS NULL`,
+        [row.admin_id, input.completedAt],
+      );
+      return { adminId: row.admin_id };
+    });
+  }
+}
+
 interface StaffRow {
   readonly admin_id: string;
   readonly first_name: string | null;
@@ -132,18 +309,242 @@ interface StaffRow {
 export class PostgresAdminStaffRepository implements AdminStaffRepository {
   public constructor(private readonly database: TransactionalQueryable) {}
 
-  public async list(
-    limit: number,
-    after?: string,
-  ): Promise<readonly AdminStaffSummary[]> {
-    const result = await this.database.query<StaffRow>(
-      `${staffSelect}
-       ${after ? "WHERE identity.id > $2::uuid" : ""}
-       ORDER BY identity.id ASC
-       LIMIT $1`,
-      after ? [limit, after] : [limit],
+  public async findSupportActors(ids: readonly string[]) {
+    const result = await this.database.query<{
+      adminId: string;
+      displayName: string;
+      employeeNumber: string | null;
+    }>(
+      `SELECT id::text AS "adminId", display_name AS "displayName",
+              employee_number AS "employeeNumber"
+       FROM admin_identities WHERE id::text = ANY($1::text[])`,
+      [ids],
     );
-    return result.rows.map(mapStaff);
+    return result.rows;
+  }
+
+  public async updateProfile(
+    id: string,
+    input: Parameters<AdminStaffRepository["updateProfile"]>[1],
+    context: AdminMutationContext,
+  ): Promise<AdminStaffMutationResult> {
+    try {
+      return await this.database.transaction(async (client) => {
+        await lockOwnerLifecycle(client);
+        const result = await client.query<{
+          email_normalized: string | null;
+          role: AdminRole | null;
+          employee_number: string | null;
+        }>(
+          `SELECT identity.email_normalized, identity.employee_number, assignment.role
+           ${staffSource} WHERE identity.id = $1 FOR UPDATE OF identity`,
+          [id],
+        );
+        const current = result.rows[0];
+        if (!current) return "NOT_FOUND";
+        if (current.email_normalized && !input.emailNormalized)
+          return "INVALID_PROFILE";
+        const loginChanged = input.emailNormalized !== current.email_normalized;
+        if (
+          loginChanged &&
+          (id === context.actorId ||
+            current.employee_number === "1001" ||
+            current.role === "PROJECT_OWNER")
+        ) {
+          await appendAdminAudit(
+            client,
+            context,
+            id,
+            "ADMIN_STAFF_PROFILE_PROTECTED",
+            { targetAdminId: id },
+            "DENIED",
+          );
+          return "PROFILE_PROTECTED";
+        }
+        await client.query(
+          `UPDATE admin_identities SET first_name = $2, last_name = $3, display_name = $4,
+             email_normalized = $5, updated_at = $6 WHERE id = $1`,
+          [
+            id,
+            input.firstName,
+            input.lastName,
+            input.displayName,
+            input.emailNormalized,
+            context.at,
+          ],
+        );
+        if (loginChanged) {
+          await invalidateAdminResets(client, id, context.at);
+          await client.query(
+            "DELETE FROM admin_password_credentials WHERE admin_id = $1",
+            [id],
+          );
+          await revokeSessions(client, id, context.at);
+        }
+        await appendAdminAudit(
+          client,
+          context,
+          id,
+          "ADMIN_STAFF_PROFILE_UPDATED",
+          { targetAdminId: id },
+        );
+        return "UPDATED";
+      });
+    } catch (error) {
+      if (isUniqueViolation(error)) return "DUPLICATE";
+      throw error;
+    }
+  }
+
+  public async deleteDisabledProfile(
+    id: string,
+    context: AdminMutationContext,
+  ): Promise<AdminStaffMutationResult> {
+    return this.database.transaction(async (client) => {
+      await lockOwnerLifecycle(client);
+      const state = await client.query<{
+        status: string;
+        role: AdminRole | null;
+        employee_number: string | null;
+      }>(
+        `SELECT identity.status, identity.employee_number, assignment.role
+         ${staffSource} WHERE identity.id = $1 FOR UPDATE OF identity`,
+        [id],
+      );
+      const staff = state.rows[0];
+      if (!staff) return "NOT_FOUND";
+      const referenced = await client.query(
+        `SELECT 1 FROM admin_permission_grants
+         WHERE admin_id <> $1 AND (granted_by_admin_id = $1 OR revoked_by_admin_id = $1) LIMIT 1`,
+        [id],
+      );
+      if (
+        staff.status !== "DISABLED" ||
+        id === context.actorId ||
+        staff.role === "PROJECT_OWNER" ||
+        staff.employee_number === "1001" ||
+        referenced.rowCount
+      ) {
+        await appendAdminAudit(
+          client,
+          context,
+          id,
+          "ADMIN_STAFF_DELETE_DENIED",
+          { targetAdminId: id },
+          "DENIED",
+        );
+        return "DELETE_BLOCKED";
+      }
+      await client.query(
+        "DELETE FROM admin_password_reset_requests WHERE admin_id = $1",
+        [id],
+      );
+      await client.query(
+        "DELETE FROM admin_password_credentials WHERE admin_id = $1",
+        [id],
+      );
+      await client.query("DELETE FROM admin_sessions WHERE admin_id = $1", [
+        id,
+      ]);
+      await client.query(
+        "DELETE FROM admin_permission_grants WHERE admin_id = $1",
+        [id],
+      );
+      await client.query(
+        "DELETE FROM admin_role_assignments WHERE admin_id = $1",
+        [id],
+      );
+      await client.query("DELETE FROM admin_identities WHERE id = $1", [id]);
+      await appendAdminAudit(client, context, id, "ADMIN_STAFF_DELETED", {
+        targetAdminId: id,
+      });
+      return "UPDATED";
+    });
+  }
+
+  public async list(input: AdminStaffListInput): Promise<AdminStaffPage> {
+    const { filters, searchRoles, includeActivity } = input;
+    const parameters: unknown[] = [];
+    const bind = (value: unknown) => `$${parameters.push(value)}`;
+    const predicates: string[] = [];
+    if (filters.status)
+      predicates.push(`identity.status = ${bind(filters.status)}`);
+    if (filters.role)
+      predicates.push(`assignment.role = ${bind(filters.role)}`);
+    if (filters.extra) predicates.push(staffHasAdditionalPermissions);
+    if (filters.search) {
+      const search = bind(`%${filters.search.replace(/[\\%_]/gu, "\\$&")}%`);
+      predicates.push(
+        `(identity.display_name ILIKE ${search} OR identity.email_normalized ILIKE ${search} OR identity.employee_number ILIKE ${search} OR assignment.role ILIKE ${search} OR assignment.role = ANY(${bind(searchRoles)}::text[]))`,
+      );
+    }
+    const where = (conditions: readonly string[]) =>
+      conditions.length ? `WHERE ${conditions.join(" AND ")}` : "";
+    const countParams = [...parameters];
+    const filtered = where(predicates);
+    if (input.after) {
+      const cursor = bind(input.after);
+      predicates.push(`(lower(identity.display_name), identity.id) >
+        ((SELECT lower(display_name) FROM admin_identities WHERE id = ${cursor}::uuid), ${cursor}::uuid)`);
+    }
+    const [stats, total, result, activity] = await Promise.all([
+      this.database.query<{
+        role: AdminRole | null;
+        total: string;
+        active: string;
+        additional: string;
+      }>(
+        `SELECT assignment.role, count(*)::text AS total,
+          count(*) FILTER (WHERE identity.status = 'ACTIVE')::text AS active,
+          count(*) FILTER (WHERE ${staffHasAdditionalPermissions})::text AS additional
+         ${staffSource} GROUP BY assignment.role`,
+      ),
+      filters.view === "roles"
+        ? null
+        : this.database.query<{ count: string }>(
+            `SELECT count(*)::text AS count ${staffSource} ${filtered}`,
+            countParams,
+          ),
+      filters.view === "roles"
+        ? null
+        : this.database.query<StaffRow>(
+            `${staffSelect} ${where(predicates)}
+         ORDER BY lower(identity.display_name), identity.id LIMIT ${bind(input.limit)}`,
+            parameters,
+          ),
+      includeActivity && filters.view !== "roles"
+        ? this.database.query<AdminStaffPage["activity"][number]>(
+            `SELECT audit.reason_code AS "reasonCode", identity.display_name AS "displayName", audit.timestamp_utc AS "timestampUtc"
+         FROM audit_events audit
+         LEFT JOIN admin_identities identity ON identity.id::text =
+           CASE WHEN audit.reason_code = 'ADMIN_PASSWORD_AUTHENTICATED' THEN audit.actor->>'id' ELSE audit.entity->>'id' END
+         WHERE audit.outcome = 'SUCCEEDED' AND (
+           (audit.entity->>'type' = 'ADMIN_IDENTITY' AND audit.reason_code IN ('ADMIN_STAFF_CREATED', 'ADMIN_ROLE_CHANGED',
+             'ADMIN_STAFF_DISABLED', 'ADMIN_STAFF_ENABLED', 'ADMIN_PERMISSION_GRANTED',
+             'ADMIN_PERMISSION_REVOKED', 'ADMIN_STAFF_PROFILE_UPDATED', 'ADMIN_STAFF_DELETED', 'ADMIN_PASSWORD_RESET_REQUESTED'))
+           OR (audit.event_type = 'AUTH_SECURITY_EVENT' AND audit.reason_code = 'ADMIN_PASSWORD_AUTHENTICATED'))
+         ORDER BY audit.timestamp_utc DESC, audit.id DESC LIMIT 6`,
+          )
+        : null,
+    ]);
+    return {
+      staff: result?.rows.map(mapStaff) ?? [],
+      totalCount: Number(total?.rows[0]?.count ?? 0),
+      activity: activity?.rows ?? [],
+      metrics: {
+        total: stats.rows.reduce((sum, row) => sum + Number(row.total), 0),
+        active: stats.rows.reduce((sum, row) => sum + Number(row.active), 0),
+        additional: stats.rows.reduce(
+          (sum, row) => sum + Number(row.additional),
+          0,
+        ),
+        roles: Object.fromEntries(
+          stats.rows.flatMap((row) =>
+            row.role ? [[row.role, Number(row.total)]] : [],
+          ),
+        ),
+      },
+    };
   }
 
   public async findDetail(adminId: string): Promise<AdminStaffDetail | null> {
@@ -209,14 +610,13 @@ export class PostgresAdminStaffRepository implements AdminStaffRepository {
         async (client) => {
           await client.query(
             `INSERT INTO admin_identities(id, provider, provider_subject, display_name, first_name, last_name, employee_number, email_normalized, status, created_at, updated_at)
-           VALUES ($1, 'STAGING_SYNTHETIC', $2, $3, $4, $5, $6, $7, 'ACTIVE', $8, $8)`,
+           VALUES ($1, 'STAGING_SYNTHETIC', $2, $3, $4, $5, nextval('admin_employee_number_seq')::text, $6, 'ACTIVE', $7, $7)`,
             [
               input.adminId,
               `managed-profile:${input.adminId}`,
               input.displayName,
               input.firstName,
               input.lastName,
-              input.employeeNumber,
               input.emailNormalized,
               context.at,
             ],
@@ -280,8 +680,10 @@ export class PostgresAdminStaffRepository implements AdminStaffRepository {
         `UPDATE admin_identities SET status = $2, updated_at = $3 WHERE id = $1`,
         [targetAdminId, status, context.at],
       );
-      if (status === "DISABLED")
+      if (status === "DISABLED") {
+        await invalidateAdminResets(client, targetAdminId, context.at);
         await revokeSessions(client, targetAdminId, context.at);
+      }
       await appendAdminAudit(
         client,
         context,
@@ -462,15 +864,28 @@ export class PostgresAdminStaffRepository implements AdminStaffRepository {
   }
 }
 
+const invalidateAdminResets = async (
+  client: Queryable,
+  adminId: string,
+  at: Date,
+): Promise<void> => {
+  await client.query(
+    `UPDATE admin_password_reset_requests SET invalidated_at = GREATEST($2, issued_at)
+     WHERE admin_id = $1 AND consumed_at IS NULL AND invalidated_at IS NULL`,
+    [adminId, at],
+  );
+};
+const staffHasAdditionalPermissions = `EXISTS (SELECT 1 FROM admin_permission_grants grant_row WHERE grant_row.admin_id = identity.id AND grant_row.revoked_at IS NULL)`;
+const staffSource = `FROM admin_identities identity
+  LEFT JOIN admin_role_assignments assignment ON assignment.admin_id = identity.id AND assignment.revoked_at IS NULL`;
 const staffSelect = `
   SELECT identity.id::text AS admin_id, identity.first_name, identity.last_name,
     identity.display_name, identity.employee_number, identity.email_normalized,
     identity.status, assignment.role,
-    EXISTS (SELECT 1 FROM admin_permission_grants grant_row WHERE grant_row.admin_id = identity.id AND grant_row.revoked_at IS NULL) AS has_additional_permissions,
+    ${staffHasAdditionalPermissions} AS has_additional_permissions,
     (SELECT max(COALESCE(session.last_seen_at, session.issued_at)) FROM admin_sessions session WHERE session.admin_id = identity.id) AS last_login_at,
     identity.created_at, identity.updated_at
-  FROM admin_identities identity
-  LEFT JOIN admin_role_assignments assignment ON assignment.admin_id = identity.id AND assignment.revoked_at IS NULL
+  ${staffSource}
 `;
 const mapStaff = (row: StaffRow): AdminStaffSummary => ({
   adminId: row.admin_id,
@@ -581,7 +996,7 @@ export class PostgresAdminOrderReadRepository implements AdminOrderReadRepositor
   public constructor(private readonly database: Queryable) {}
 
   public async dashboard(): Promise<AdminDashboard> {
-    const [counts, revenue, recent] = await Promise.all([
+    const [counts, revenue, recent, topProducts] = await Promise.all([
       this.database.query<{
         readonly total_orders: string;
         readonly attention_orders: string;
@@ -611,6 +1026,26 @@ export class PostgresAdminOrderReadRepository implements AdminOrderReadRepositor
       this.database.query<OrderSummaryRow>(
         `${summarySelect} ORDER BY orders.created_at DESC, orders.id DESC LIMIT 10`,
       ),
+      this.database.query<{
+        readonly product_id: string;
+        readonly product_title: string;
+        readonly purchased_quantity: string;
+      }>(
+        `
+        SELECT
+          product.id::text AS product_id,
+          product.title AS product_title,
+          sum(orders.quantity)::text AS purchased_quantity
+        FROM keycore_orders orders
+        JOIN products product ON product.id = orders.product_id
+        WHERE orders.payment_status = ANY($1::text[])
+          AND orders.created_at >= current_timestamp - interval '30 days'
+        GROUP BY product.id, product.title
+        ORDER BY sum(orders.quantity) DESC, product.title ASC, product.id ASC
+        LIMIT 3
+      `,
+        [adminCapturedPaymentVolumeStates],
+      ),
     ]);
     const row = required(counts.rows[0]);
     return {
@@ -622,6 +1057,11 @@ export class PostgresAdminOrderReadRepository implements AdminOrderReadRepositor
         amountMinor: item.amount_minor,
         currency: item.currency,
       })),
+      topProducts: topProducts.rows.map((item) => ({
+        productId: item.product_id,
+        productTitle: item.product_title,
+        purchasedQuantity: Number(item.purchased_quantity),
+      })),
       totalOrders: Number(row.total_orders),
     };
   }
@@ -629,48 +1069,86 @@ export class PostgresAdminOrderReadRepository implements AdminOrderReadRepositor
   public async list(input: {
     readonly filters: AdminOrderFilters;
     readonly limit: number;
-    readonly after?: { readonly createdAt: Date; readonly orderId: OrderId };
+    readonly cursor?: { readonly createdAt: Date; readonly orderId: OrderId };
+    readonly cursorDirection: "NEXT" | "PREVIOUS";
+    readonly sort: "NEWEST" | "OLDEST";
   }): Promise<AdminOrderPage> {
-    const values: unknown[] = [];
-    const predicates: string[] = [];
+    const base = orderFilterSql(input.filters, false);
+    const filtered = orderFilterSql(input.filters, true);
+    const listValues = [...filtered.values];
+    const predicates = [...filtered.predicates];
     const parameter = (value: unknown): string => {
-      values.push(value);
-      return `$${values.length}`;
+      listValues.push(value);
+      return `$${listValues.length}`;
     };
-    if (input.filters.exactOrderId)
+    const baseAscending = input.sort === "OLDEST";
+    const queryAscending =
+      input.cursorDirection === "PREVIOUS" ? !baseAscending : baseAscending;
+    if (input.cursor) {
+      const nextComparator = baseAscending ? ">" : "<";
+      const comparator =
+        input.cursorDirection === "PREVIOUS"
+          ? nextComparator === ">"
+            ? "<"
+            : ">"
+          : nextComparator;
       predicates.push(
-        `orders.id = ${parameter(input.filters.exactOrderId)}::uuid`,
+        `(orders.created_at, orders.id) ${comparator} (${parameter(input.cursor.createdAt)}, ${parameter(input.cursor.orderId)}::uuid)`,
       );
-    if (input.filters.exactCustomerEmail)
-      predicates.push(
-        `COALESCE(customer.email_normalized, orders.checkout_email_normalized) = ${parameter(input.filters.exactCustomerEmail)}`,
-      );
-    if (input.filters.status)
-      predicates.push(`orders.status = ${parameter(input.filters.status)}`);
-    if (input.filters.fromDate)
-      predicates.push(
-        `orders.created_at >= ${parameter(`${input.filters.fromDate}T00:00:00.000Z`)}::timestamptz`,
-      );
-    if (input.filters.toDate)
-      predicates.push(
-        `orders.created_at < (${parameter(`${input.filters.toDate}T00:00:00.000Z`)}::timestamptz + interval '1 day')`,
-      );
-    if (input.after)
-      predicates.push(
-        `(orders.created_at, orders.id) < (${parameter(input.after.createdAt)}, ${parameter(input.after.orderId)}::uuid)`,
-      );
+    }
     const where =
       predicates.length > 0 ? `WHERE ${predicates.join(" AND ")}` : "";
-    const result = await this.database.query<OrderSummaryRow>(
-      `${summarySelect} ${where} ORDER BY orders.created_at DESC, orders.id DESC LIMIT ${parameter(input.limit + 1)}`,
-      values,
-    );
+    const orderDirection = queryAscending ? "ASC" : "DESC";
+    const [result, total, metrics] = await Promise.all([
+      this.database.query<OrderSummaryRow>(
+        `${summarySelect} ${where} ORDER BY orders.created_at ${orderDirection}, orders.id ${orderDirection} LIMIT ${parameter(input.limit + 1)}`,
+        listValues,
+      ),
+      this.database.query<{ readonly total_count: string }>(
+        `SELECT count(*)::text AS total_count FROM keycore_orders orders LEFT JOIN keycore_customers customer ON customer.id = orders.customer_id JOIN products product ON product.id = orders.product_id ${filtered.where}`,
+        filtered.values,
+      ),
+      this.database.query<{
+        readonly total_orders: string;
+        readonly attention_orders: string;
+        readonly processing_orders: string;
+        readonly failed_orders: string;
+      }>(
+        `
+          SELECT
+            count(*)::text AS total_orders,
+            count(*) FILTER (WHERE orders.status = 'MANUAL_REVIEW' OR orders.risk_status = 'REVIEW_REQUIRED')::text AS attention_orders,
+            count(*) FILTER (WHERE orders.status IN ('PAYMENT_CAPTURED', 'PROCUREMENT_PENDING', 'PROCUREMENT_IN_PROGRESS', 'FULFILLMENT_PENDING'))::text AS processing_orders,
+            count(*) FILTER (WHERE orders.status = 'FAILED')::text AS failed_orders
+          FROM keycore_orders orders
+          LEFT JOIN keycore_customers customer ON customer.id = orders.customer_id
+          JOIN products product ON product.id = orders.product_id
+          ${base.where}
+        `,
+        base.values,
+      ),
+    ]);
     const hasNext = result.rows.length > input.limit;
-    const rows = result.rows.slice(0, input.limit);
+    const selected = result.rows.slice(0, input.limit);
+    const rows =
+      input.cursorDirection === "PREVIOUS" ? selected.reverse() : selected;
+    const first = rows[0];
     const last = rows.at(-1);
+    const hasPreviousPage =
+      input.cursorDirection === "NEXT" ? Boolean(input.cursor) : hasNext;
+    const hasNextPage =
+      input.cursorDirection === "PREVIOUS" ? Boolean(input.cursor) : hasNext;
+    const metricRow = required(metrics.rows[0]);
     return {
+      metrics: {
+        attentionOrders: Number(metricRow.attention_orders),
+        failedOrders: Number(metricRow.failed_orders),
+        processingOrders: Number(metricRow.processing_orders),
+        totalOrders: Number(metricRow.total_orders),
+      },
       orders: rows.map(mapOrderSummary),
-      ...(hasNext && last
+      totalCount: Number(required(total.rows[0]).total_count),
+      ...(hasNextPage && last
         ? {
             nextCursor: {
               createdAt: last.created_at,
@@ -678,7 +1156,25 @@ export class PostgresAdminOrderReadRepository implements AdminOrderReadRepositor
             },
           }
         : {}),
+      ...(hasPreviousPage && first
+        ? {
+            previousCursor: {
+              createdAt: first.created_at,
+              orderId: orderId(first.id),
+            },
+          }
+        : {}),
     };
+  }
+
+  public async findSummary(
+    targetOrderId: OrderId,
+  ): Promise<AdminOrderSummary | null> {
+    const result = await this.database.query<OrderSummaryRow>(
+      `${summarySelect} WHERE orders.id = $1::uuid`,
+      [targetOrderId],
+    );
+    return result.rows[0] ? mapOrderSummary(result.rows[0]) : null;
   }
 
   public async findDetail(
@@ -695,13 +1191,31 @@ export class PostgresAdminOrderReadRepository implements AdminOrderReadRepositor
         readonly retrieval_state: string | null;
         readonly delivery_state: string | null;
         readonly encrypted_secret_available: boolean;
+        readonly promotion_campaign_id: string | null;
+        readonly promotion_campaign_name: string | null;
+        readonly promotion_code: string | null;
+        readonly promotion_discount_type: "PERCENTAGE" | "FIXED_AMOUNT" | null;
+        readonly promotion_discount_value: string | null;
+        readonly promotion_base_amount_minor: string | null;
+        readonly promotion_discount_amount_minor: string | null;
+        readonly promotion_final_amount_minor: string | null;
+        readonly promotion_currency: string | null;
+        readonly promotion_consumed_at: Date | null;
       }
     >(
       `
         SELECT
           orders.id::text,
+          orders.operator_reference,
+          EXISTS (
+            SELECT 1
+            FROM customer_key_delivery_attempts customer_delivery
+            WHERE customer_delivery.order_id = orders.id
+              AND customer_delivery.status = 'DELIVERED'
+          ) AS customer_access_confirmed,
           COALESCE(customer.email_normalized, orders.checkout_email_normalized) AS customer_email,
           product.title AS product_title,
+          product.platform AS product_platform,
           orders.quantity,
           orders.customer_amount_minor::text,
           orders.currency,
@@ -726,7 +1240,17 @@ export class PostgresAdminOrderReadRepository implements AdminOrderReadRepositor
           fulfillment.status AS fulfillment_operation_status,
           fulfillment.retrieval_state,
           fulfillment.delivery_state,
-          (fulfillment.encrypted_secret_id IS NOT NULL) AS encrypted_secret_available
+          (fulfillment.encrypted_secret_id IS NOT NULL) AS encrypted_secret_available,
+          promotion.campaign_id AS promotion_campaign_id,
+          promotion.campaign_name_snapshot AS promotion_campaign_name,
+          promotion.code_snapshot AS promotion_code,
+          promotion.discount_type_snapshot AS promotion_discount_type,
+          promotion.discount_value_snapshot::text AS promotion_discount_value,
+          promotion.base_amount_minor::text AS promotion_base_amount_minor,
+          promotion.discount_amount_minor::text AS promotion_discount_amount_minor,
+          promotion.final_amount_minor::text AS promotion_final_amount_minor,
+          promotion.currency AS promotion_currency,
+          promotion.consumed_at AS promotion_consumed_at
         FROM keycore_orders orders
         JOIN products product ON product.id = orders.product_id
         LEFT JOIN keycore_customers customer ON customer.id = orders.customer_id
@@ -769,6 +1293,30 @@ export class PostgresAdminOrderReadRepository implements AdminOrderReadRepositor
         toStatus: item.to_status,
       })),
       invoiceStatus: "NOT_AVAILABLE",
+      promotion:
+        row.promotion_campaign_id &&
+        row.promotion_campaign_name &&
+        row.promotion_code &&
+        row.promotion_discount_type &&
+        row.promotion_discount_value &&
+        row.promotion_base_amount_minor &&
+        row.promotion_discount_amount_minor &&
+        row.promotion_final_amount_minor &&
+        row.promotion_currency &&
+        row.promotion_consumed_at
+          ? {
+              baseAmountMinor: row.promotion_base_amount_minor,
+              campaignId: row.promotion_campaign_id,
+              campaignName: row.promotion_campaign_name,
+              code: row.promotion_code,
+              consumedAt: row.promotion_consumed_at,
+              currency: row.promotion_currency,
+              discountAmountMinor: row.promotion_discount_amount_minor,
+              discountType: row.promotion_discount_type,
+              discountValue: row.promotion_discount_value,
+              finalAmountMinor: row.promotion_final_amount_minor,
+            }
+          : null,
       retrievalState: row.retrieval_state,
       supplierId: row.supplier_id,
     };
@@ -778,8 +1326,16 @@ export class PostgresAdminOrderReadRepository implements AdminOrderReadRepositor
 const summarySelect = `
   SELECT
     orders.id::text,
+    orders.operator_reference,
+    EXISTS (
+      SELECT 1
+      FROM customer_key_delivery_attempts customer_delivery
+      WHERE customer_delivery.order_id = orders.id
+        AND customer_delivery.status = 'DELIVERED'
+    ) AS customer_access_confirmed,
     COALESCE(customer.email_normalized, orders.checkout_email_normalized) AS customer_email,
     product.title AS product_title,
+    product.platform AS product_platform,
     orders.quantity,
     orders.customer_amount_minor::text,
     orders.currency,
@@ -823,18 +1379,107 @@ const detailJoins = `
     ORDER BY challenge.created_at DESC, challenge.id DESC
     LIMIT 1
   ) claim ON true
+  LEFT JOIN LATERAL (
+    SELECT
+      redemption.campaign_id::text,
+      redemption.campaign_name_snapshot,
+      redemption.code_snapshot,
+      redemption.discount_type_snapshot,
+      redemption.discount_value_snapshot,
+      redemption.base_amount_minor,
+      redemption.discount_amount_minor,
+      redemption.final_amount_minor,
+      redemption.currency,
+      redemption.consumed_at
+    FROM promotion_redemptions redemption
+    WHERE redemption.order_id = orders.id
+      AND redemption.state = 'CONSUMED'
+    LIMIT 1
+  ) promotion ON true
 `;
+
+const orderFilterSql = (
+  filters: AdminOrderFilters,
+  includeOperationalView: boolean,
+): {
+  readonly predicates: readonly string[];
+  readonly values: readonly unknown[];
+  readonly where: string;
+} => {
+  const values: unknown[] = [];
+  const predicates: string[] = [];
+  const parameter = (value: unknown): string => {
+    values.push(value);
+    return `$${values.length}`;
+  };
+  if (filters.exactOrderId)
+    predicates.push(`orders.id = ${parameter(filters.exactOrderId)}::uuid`);
+  if (filters.exactOperatorReference)
+    predicates.push(
+      `orders.operator_reference = ${parameter(filters.exactOperatorReference)}`,
+    );
+  if (filters.exactCustomerId)
+    predicates.push(
+      `orders.customer_id = ${parameter(filters.exactCustomerId)}::uuid`,
+    );
+  if (filters.exactCustomerEmail)
+    predicates.push(
+      `COALESCE(customer.email_normalized, orders.checkout_email_normalized) = ${parameter(filters.exactCustomerEmail)}`,
+    );
+  if (filters.status)
+    predicates.push(`orders.status = ${parameter(filters.status)}`);
+  if (filters.paymentStatus)
+    predicates.push(
+      `orders.payment_status = ${parameter(filters.paymentStatus)}`,
+    );
+  if (filters.riskStatus)
+    predicates.push(`orders.risk_status = ${parameter(filters.riskStatus)}`);
+  if (filters.procurementStatus)
+    predicates.push(
+      `orders.procurement_status = ${parameter(filters.procurementStatus)}`,
+    );
+  if (filters.fulfillmentStatus)
+    predicates.push(
+      `orders.fulfillment_status = ${parameter(filters.fulfillmentStatus)}`,
+    );
+  if (filters.fromDate)
+    predicates.push(
+      `orders.created_at >= ${parameter(`${filters.fromDate}T00:00:00.000Z`)}::timestamptz`,
+    );
+  if (filters.toDate)
+    predicates.push(
+      `orders.created_at < (${parameter(`${filters.toDate}T00:00:00.000Z`)}::timestamptz + interval '1 day')`,
+    );
+  if (includeOperationalView && filters.operationalView === "ATTENTION")
+    predicates.push(
+      "(orders.status = 'MANUAL_REVIEW' OR orders.risk_status = 'REVIEW_REQUIRED')",
+    );
+  if (includeOperationalView && filters.operationalView === "PROCESSING")
+    predicates.push(
+      "orders.status IN ('PAYMENT_CAPTURED', 'PROCUREMENT_PENDING', 'PROCUREMENT_IN_PROGRESS', 'FULFILLMENT_PENDING')",
+    );
+  if (includeOperationalView && filters.operationalView === "FAILED")
+    predicates.push("orders.status = 'FAILED'");
+  return {
+    predicates,
+    values,
+    where: predicates.length > 0 ? `WHERE ${predicates.join(" AND ")}` : "",
+  };
+};
 
 const mapOrderSummary = (row: OrderSummaryRow) => ({
   amountMinor: row.customer_amount_minor,
   createdAt: row.created_at,
   currency: row.currency,
+  customerAccessConfirmed: row.customer_access_confirmed,
   customerEmail: row.customer_email,
   fulfillmentStatus: row.fulfillment_status,
   orderId: orderId(row.id),
+  operatorReference: row.operator_reference,
   paymentStatus: row.payment_status,
   procurementStatus: row.procurement_status,
   productTitle: row.product_title,
+  productPlatform: row.product_platform,
   quantity: row.quantity,
   riskStatus: row.risk_status,
   status: row.status,

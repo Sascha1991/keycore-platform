@@ -12,6 +12,21 @@ import {
 describe("MailpitStagingTransport", () => {
   afterEach(() => vi.unstubAllGlobals());
 
+  it("uses the short Support ID in customer confirmations", async () => {
+    const fetch = vi.fn().mockResolvedValue({ ok: true });
+    vi.stubGlobal("fetch", fetch);
+    const transport = new MailpitStagingTransport("http://mail:8025");
+    const caseId = "545111be-c18b-48fe-9202-6c23d5f81fcd";
+    await expect(
+      transport.sendSupportConfirmation("customer-a@example.test", caseId),
+    ).resolves.toEqual({ status: "ACCEPTED" });
+    const payload = JSON.parse(fetch.mock.calls[0]?.[1].body) as {
+      Text: string;
+    };
+    expect(payload.Text).toContain("Support-ID: 545111be-c18b\n");
+    expect(payload.Text).not.toContain(caseId);
+  });
+
   it("delivers a guest claim only to the internal capture sink and synthetic recipient", async () => {
     const fetch = vi.fn().mockResolvedValue({ ok: true });
     vi.stubGlobal("fetch", fetch);
@@ -58,5 +73,40 @@ describe("MailpitStagingTransport", () => {
     expect(
       () => new MailpitStagingTransport("https://mail.example.test"),
     ).toThrow("Internal staging Mailpit URL is required");
+  });
+
+  it("delivers a one-time Admin reset link through the internal Mailpit API", async () => {
+    const fetch = vi.fn().mockResolvedValue({ ok: true });
+    vi.stubGlobal("fetch", fetch);
+    const transport = new MailpitStagingTransport(
+      "http://mail:8025",
+      "https://admin.staging.keyrano.de",
+    );
+    const rawToken = "r".repeat(43);
+    await expect(
+      transport.sendPasswordReset({
+        emailNormalized: "staff@example.test",
+        expiresAt: new Date("2026-09-12T12:45:00.000Z"),
+        rawToken,
+      }),
+    ).resolves.toEqual({ status: "ACCEPTED" });
+    const payload = JSON.stringify(fetch.mock.calls);
+    expect(payload).toContain(
+      `https://admin.staging.keyrano.de/admin/password-reset/${rawToken}`,
+    );
+    expect(payload).toContain("2026-09-12T12:45:00.000Z");
+    expect(payload).not.toMatch(/password_hash|session_code/iu);
+
+    await expect(
+      transport.sendPasswordReset({
+        emailNormalized: "staff@example.test",
+        expiresAt: new Date("2026-09-12T12:45:00.000Z"),
+        rawToken,
+        invitation: true,
+      }),
+    ).resolves.toEqual({ status: "ACCEPTED" });
+    expect(JSON.stringify(fetch.mock.lastCall)).toContain(
+      "Anmeldekennung: staff@example.test",
+    );
   });
 });

@@ -1,5 +1,6 @@
 import type {
   AdminPrincipal,
+  AdminSupportActor,
   AdminSupportOperationsPort,
   AuditEventPort,
   SupportCaseRepository,
@@ -14,17 +15,36 @@ export class AdminSupportOperations implements AdminSupportOperationsPort {
     private readonly repository: SupportCaseRepository,
     private readonly audit: AuditEventPort,
     private readonly environment: AuditEvent["environment"],
+    private readonly findOperators: (
+      ids: readonly string[],
+    ) => Promise<readonly AdminSupportActor[]>,
   ) {}
 
   public async detail(
     input: Parameters<AdminSupportOperationsPort["detail"]>[0],
   ) {
     if (!hasAdminCapability(input.principal, "SUPPORT_VIEW")) return null;
-    return this.repository.findCaseById(input.caseId);
+    const detail = await this.repository.findCaseById(input.caseId);
+    if (!detail) return null;
+    const ids = [
+      ...new Set(
+        detail.events
+          .filter((event) => event.actorType === "OPERATOR")
+          .map((event) => event.actorReference),
+      ),
+    ];
+    return {
+      ...detail,
+      operators: ids.length ? await this.findOperators(ids) : [],
+    };
   }
 
   public addNote(input: Parameters<AdminSupportOperationsPort["addNote"]>[0]) {
     return this.service(input.principal).addOperatorNote(input);
+  }
+
+  public create(input: Parameters<AdminSupportOperationsPort["create"]>[0]) {
+    return this.service(input.principal).createOperatorCase(input);
   }
 
   public changePriority(

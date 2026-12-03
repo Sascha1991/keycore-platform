@@ -62,6 +62,80 @@ export interface AdminStaffDetail extends AdminStaffSummary {
   readonly lastAuditAt: Date | null;
 }
 
+export interface AdminStaffFilters {
+  readonly search?: string;
+  readonly status?: AdminStaffSummary["status"];
+  readonly role?: AdminRole;
+  readonly extra?: "yes";
+  readonly view?: "roles";
+}
+
+export interface AdminStaffListQuery {
+  readonly search?: string;
+  readonly status?: string;
+  readonly role?: string;
+  readonly extra?: string;
+  readonly view?: string;
+  readonly cursor?: string;
+  readonly searchRoles?: readonly AdminRole[];
+}
+
+export interface AdminStaffListInput {
+  readonly filters: AdminStaffFilters;
+  readonly limit: number;
+  readonly after?: string;
+  readonly searchRoles: readonly AdminRole[];
+  readonly includeActivity: boolean;
+}
+
+export interface AdminStaffPage {
+  readonly staff: readonly AdminStaffSummary[];
+  readonly totalCount: number;
+  readonly metrics: {
+    readonly total: number;
+    readonly active: number;
+    readonly additional: number;
+    readonly roles: Readonly<Partial<Record<AdminRole, number>>>;
+  };
+  readonly activity: readonly {
+    readonly reasonCode: string;
+    readonly displayName: string | null;
+    readonly timestampUtc: Date;
+  }[];
+}
+
+export interface AdminStaffWorkspace extends AdminStaffPage {
+  readonly filters: AdminStaffFilters;
+  readonly hasCursor: boolean;
+  readonly nextCursor?: string;
+}
+
+export const canAssignAdminRole = (
+  principal: AdminPrincipal,
+  role: AdminRole,
+): boolean =>
+  hasAdminCapability(principal, "ROLE_ASSIGN") &&
+  (principal.roles.includes("PROJECT_OWNER") ||
+    (role !== "PROJECT_OWNER" &&
+      capabilitiesForRole(role).every((capability) =>
+        hasAdminCapability(principal, capability),
+      )));
+
+export const canCreateStaff = (principal: AdminPrincipal): boolean =>
+  hasAdminCapability(principal, "STAFF_MANAGE") &&
+  adminRoles.some((role) => canAssignAdminRole(principal, role));
+
+export const canManageStaffProfiles = (principal: AdminPrincipal): boolean =>
+  principal.roles.includes("PROJECT_OWNER") &&
+  hasAdminCapability(principal, "STAFF_MANAGE");
+
+export interface AdminStaffProfileInput {
+  readonly firstName: string;
+  readonly lastName: string;
+  readonly displayName: string;
+  readonly emailNormalized: string | null;
+}
+
 export interface AdminAuditEntry {
   readonly id: string;
   readonly timestampUtc: Date;
@@ -97,18 +171,33 @@ export interface AdminMutationContext {
 }
 
 export type AdminStaffMutationResult =
-  "UPDATED" | "UNCHANGED" | "NOT_FOUND" | "LAST_OWNER_PROTECTED" | "DUPLICATE";
+  | "UPDATED"
+  | "UNCHANGED"
+  | "NOT_FOUND"
+  | "LAST_OWNER_PROTECTED"
+  | "DUPLICATE"
+  | "INVALID_PROFILE"
+  | "DELETE_BLOCKED"
+  | "PROFILE_PROTECTED";
 
 export interface AdminStaffRepository {
-  list(limit: number, after?: string): Promise<readonly AdminStaffSummary[]>;
+  list(input: AdminStaffListInput): Promise<AdminStaffPage>;
   findDetail(adminId: string): Promise<AdminStaffDetail | null>;
+  updateProfile(
+    id: string,
+    input: AdminStaffProfileInput,
+    context: AdminMutationContext,
+  ): Promise<AdminStaffMutationResult>;
+  deleteDisabledProfile(
+    id: string,
+    context: AdminMutationContext,
+  ): Promise<AdminStaffMutationResult>;
   create(
     input: {
       readonly adminId: string;
       readonly firstName: string;
       readonly lastName: string;
       readonly displayName: string;
-      readonly employeeNumber: string;
       readonly emailNormalized: string | null;
       readonly role: AdminRole;
     },
@@ -160,18 +249,68 @@ export class AdminStaffService {
   public async list(
     principal: AdminPrincipal,
     correlationId: CorrelationId,
-  ): Promise<readonly AdminStaffSummary[]> {
+    query: AdminStaffListQuery = {},
+  ): Promise<AdminStaffWorkspace> {
     await this.requireCapability(principal, "STAFF_VIEW", correlationId);
-    const rows = await this.repository.list(100);
+    const search = query.search?.trim();
+    if (
+      (search &&
+        (search.length > 160 || /[\u0000-\u001f\u007f]/u.test(search))) ||
+      (query.view && query.view !== "roles") ||
+      (query.status &&
+        query.status !== "ACTIVE" &&
+        query.status !== "DISABLED") ||
+      (query.extra && query.extra !== "yes") ||
+      (query.view === "roles" &&
+        (search || query.status || query.extra || query.cursor))
+    )
+      throw new AdminAccessError("ADMIN_INPUT_INVALID");
+    const filters: AdminStaffFilters = {
+      ...(search ? { search } : {}),
+      ...(query.role ? { role: parseRole(query.role) } : {}),
+      ...(query.status === "ACTIVE" || query.status === "DISABLED"
+        ? { status: query.status }
+        : {}),
+      ...(query.extra === "yes" ? { extra: query.extra } : {}),
+      ...(query.view === "roles" ? { view: query.view } : {}),
+    };
+    const fingerprint = JSON.stringify({ section: "staff-list", filters });
+    const after = query.cursor
+      ? decodeCursor(query.cursor, fingerprint, this.cursorSecret).id
+      : undefined;
+    const limit = 25;
+    const page = await this.repository.list({
+      filters,
+      limit: limit + 1,
+      ...(after ? { after } : {}),
+      searchRoles: query.searchRoles ?? [],
+      includeActivity: hasAdminCapability(principal, "AUDIT_VIEW"),
+    });
+    const staff = page.staff.slice(0, limit);
+    const last = staff.at(-1);
     await this.auditAction(
       principal,
       correlationId,
       "ADMIN_STAFF_LIST_VIEWED",
       {
-        resultCount: rows.length,
+        resultCount: staff.length,
       },
     );
-    return rows;
+    return {
+      ...page,
+      staff,
+      filters,
+      hasCursor: Boolean(after),
+      ...(page.staff.length > limit && last
+        ? {
+            nextCursor: encodeCursor(
+              { id: last.adminId, timestampUtc: last.createdAt },
+              fingerprint,
+              this.cursorSecret,
+            ),
+          }
+        : {}),
+    };
   }
 
   public async detail(
@@ -199,20 +338,21 @@ export class AdminStaffService {
     correlationId: CorrelationId,
   ): Promise<string> {
     await this.requireCapability(principal, "STAFF_MANAGE", correlationId);
-    const firstName = boundedName(input.firstName ?? "");
-    const lastName = boundedName(input.lastName ?? "");
-    const employeeNumber = parseEmployeeNumber(input.employeeNumber ?? "");
-    const emailNormalized = parseOptionalEmail(input.email ?? "");
+    const profile = parseStaffProfile(input);
+    if (!profile.emailNormalized)
+      throw new AdminAccessError("ADMIN_INPUT_INVALID");
     const role = parseRole(input.role ?? "");
+    await this.requireAssignableRole(
+      principal,
+      role,
+      correlationId,
+      "admin-portal",
+    );
     const adminId = randomUUID();
     const result = await this.repository.create(
       {
         adminId,
-        displayName: `${firstName} ${lastName}`,
-        emailNormalized,
-        employeeNumber,
-        firstName,
-        lastName,
+        ...profile,
         role,
       },
       this.context(principal, correlationId),
@@ -222,6 +362,53 @@ export class AdminStaffService {
     if (result !== "UPDATED")
       throw new AdminAccessError("ADMIN_RESOURCE_UNAVAILABLE");
     return adminId;
+  }
+
+  public async updateProfile(
+    principal: AdminPrincipal,
+    adminId: string,
+    input: Readonly<Record<string, string>>,
+    correlationId: CorrelationId,
+  ): Promise<void> {
+    const id = parseAdminId(adminId);
+    await this.requireProfileManagement(principal, id, correlationId);
+    this.requireMutationResult(
+      await this.repository.updateProfile(
+        id,
+        parseStaffProfile(input),
+        this.context(principal, correlationId),
+      ),
+    );
+  }
+
+  public async deleteProfile(
+    principal: AdminPrincipal,
+    adminId: string,
+    correlationId: CorrelationId,
+  ): Promise<boolean> {
+    const id = parseAdminId(adminId);
+    await this.requireProfileManagement(principal, id, correlationId);
+    if (id === principal.adminId)
+      throw new AdminAccessError("ADMIN_ACCESS_DENIED");
+    const result = await this.repository.deleteDisabledProfile(
+      id,
+      this.context(principal, correlationId),
+    );
+    if (result === "DELETE_BLOCKED") return false;
+    this.requireMutationResult(result);
+    return true;
+  }
+
+  public async credentialTarget(
+    principal: AdminPrincipal,
+    targetAdminId: string,
+    correlationId: CorrelationId,
+  ): Promise<AdminStaffDetail> {
+    const id = parseAdminId(targetAdminId);
+    await this.requireProfileManagement(principal, id, correlationId);
+    if (id === principal.adminId)
+      throw new AdminAccessError("ADMIN_ACCESS_DENIED");
+    return this.detail(principal, id, correlationId);
   }
 
   public async setStatus(
@@ -259,6 +446,17 @@ export class AdminStaffService {
     await this.requireCapability(principal, "ROLE_ASSIGN", correlationId);
     const id = parseAdminId(targetAdminId);
     const role = parseRole(roleValue);
+    if (id === principal.adminId) {
+      await this.denied(
+        principal,
+        correlationId,
+        "ADMIN_SELF_ESCALATION_DENIED",
+        id,
+        "ROLE_ASSIGN",
+      );
+      throw new AdminAccessError("ADMIN_ACCESS_DENIED");
+    }
+    await this.requireAssignableRole(principal, role, correlationId, id);
     this.requireMutationResult(
       await this.repository.changeRole(
         id,
@@ -287,8 +485,9 @@ export class AdminStaffService {
       sensitiveAdminCapabilities as readonly string[]
     ).includes(capability);
     if (
-      (sensitive && !principal.roles.includes("PROJECT_OWNER")) ||
-      (sensitive && id === principal.adminId)
+      id === principal.adminId ||
+      !hasAdminCapability(principal, capability) ||
+      (sensitive && !principal.roles.includes("PROJECT_OWNER"))
     ) {
       await this.denied(
         principal,
@@ -378,11 +577,32 @@ export class AdminStaffService {
     };
   }
 
+  private async requireAssignableRole(
+    principal: AdminPrincipal,
+    role: AdminRole,
+    correlationId: CorrelationId,
+    target: string,
+  ): Promise<void> {
+    if (canAssignAdminRole(principal, role)) return;
+    await this.denied(
+      principal,
+      correlationId,
+      "ADMIN_ROLE_ASSIGNMENT_DENIED",
+      target,
+      "ROLE_ASSIGN",
+    );
+    throw new AdminAccessError("ADMIN_ACCESS_DENIED");
+  }
+
   private requireMutationResult(result: AdminStaffMutationResult): void {
     if (result === "UPDATED" || result === "UNCHANGED") return;
-    if (result === "LAST_OWNER_PROTECTED")
+    if (
+      result === "LAST_OWNER_PROTECTED" ||
+      result === "PROFILE_PROTECTED" ||
+      result === "DELETE_BLOCKED"
+    )
       throw new AdminAccessError("ADMIN_ACCESS_DENIED");
-    if (result === "DUPLICATE")
+    if (result === "DUPLICATE" || result === "INVALID_PROFILE")
       throw new AdminAccessError("ADMIN_INPUT_INVALID");
     throw new AdminAccessError("ADMIN_RESOURCE_UNAVAILABLE");
   }
@@ -405,6 +625,23 @@ export class AdminStaffService {
       );
       throw new AdminAccessError("ADMIN_ACCESS_DENIED");
     }
+  }
+
+  private async requireProfileManagement(
+    principal: AdminPrincipal,
+    id: string,
+    correlationId: CorrelationId,
+  ) {
+    await this.requireCapability(principal, "STAFF_MANAGE", correlationId);
+    if (canManageStaffProfiles(principal)) return;
+    await this.denied(
+      principal,
+      correlationId,
+      "ADMIN_ACCESS_DENIED",
+      id,
+      "STAFF_MANAGE",
+    );
+    throw new AdminAccessError("ADMIN_ACCESS_DENIED");
   }
 
   private async denied(
@@ -471,11 +708,20 @@ const boundedName = (value: string): string => {
     throw new AdminAccessError("ADMIN_INPUT_INVALID");
   return parsed;
 };
-const parseEmployeeNumber = (value: string): string => {
-  const parsed = value.trim();
-  if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/u.test(parsed))
+const parseStaffProfile = (
+  input: Readonly<Record<string, string>>,
+): AdminStaffProfileInput => {
+  const firstName = boundedName(input.firstName ?? "");
+  const lastName = boundedName(input.lastName ?? "");
+  const displayName = `${firstName} ${lastName}`;
+  if (displayName.length > 120)
     throw new AdminAccessError("ADMIN_INPUT_INVALID");
-  return parsed;
+  return {
+    firstName,
+    lastName,
+    displayName,
+    emailNormalized: parseOptionalEmail(input.email ?? ""),
+  };
 };
 const parseOptionalEmail = (value: string): string | null => {
   const parsed = value.trim().toLowerCase();

@@ -1,25 +1,360 @@
 import { randomUUID } from "node:crypto";
 
 import { describe, expect, it } from "vitest";
+import { Pool } from "pg";
 
 import {
   FraudRiskService,
   correlationId,
   defaultFraudVelocityWindows,
   orderId,
+  type AdminPrincipal,
   type FraudVelocityEventAuthorityPort,
   type FraudVelocityPolicy,
   type OrderId,
 } from "../../packages/platform/src/contracts.js";
-import type { Queryable, TransactionalQueryable } from "./client.js";
+import {
+  PostgresTransactionBoundary,
+  type Queryable,
+  type TransactionalQueryable,
+} from "./client.js";
+import { PostgresStagingFraudDecisions } from "../admin/staging-fraud-decisions.js";
+import { PostgresAdminOperationsRepository } from "./admin-operations-repository.js";
+import { PostgresAdminOrderReadRepository } from "./admin-repositories.js";
 import { PostgresFraudRiskRepository } from "./fraud-risk-repositories.js";
 import { PostgresTestDatabase } from "./test-database.js";
 
 const connectionString = process.env.KEYCORE_TEST_DATABASE_URL;
 const now = new Date("2026-08-27T10:00:00.000Z");
 const velocityCorrelationTestKey = "test-velocity-correlation-key-000001";
+const reviewer: AdminPrincipal = {
+  adminId: "a1000000-0000-4000-8000-000000000001",
+  assurance: "STAGING_SYNTHETIC",
+  displayName: "Staging Reviewer",
+  expiresAt: new Date("2026-08-27T18:00:00Z"),
+  roles: ["OPERATIONS"],
+};
 
 describe.skipIf(!connectionString)("PostgresFraudRiskRepository", () => {
+  it("uses the current risk evaluation, resolves once and audits the operator without moving the order", async () => {
+    await withDatabase(async (database) => {
+      const { order, reviewId } = await openStagingReview(database);
+      const port = new PostgresStagingFraudDecisions(database, () => now);
+      const command = {
+        principal: reviewer,
+        reviewId,
+        resolution: "APPROVE" as const,
+        correlationId: correlationId("admin-fraud-decision"),
+      };
+      await expect(port.canDecide(reviewer, reviewId)).resolves.toBe(true);
+      await expect(
+        port.decide({
+          ...command,
+          principal: { ...reviewer, roles: ["SECURITY_AUDITOR"] },
+        }),
+      ).resolves.toBe("UNAVAILABLE");
+      await expect(port.decide(command)).resolves.toBe("DECIDED");
+      await expect(port.canDecide(reviewer, reviewId)).resolves.toBe(false);
+      await expect(port.decide(command)).resolves.toBe("REPLAY");
+      await expect(
+        port.decide({ ...command, resolution: "REJECT" }),
+      ).resolves.toBe("CONFLICT");
+      const review =
+        await repository(database).findFraudReviewCaseById(reviewId);
+      expect(review).toMatchObject({
+        status: "APPROVED",
+        operatorReference: reviewer.adminId,
+      });
+      const stored = await database.query(
+        "SELECT status, payment_status, procurement_status, fulfillment_status, risk_status FROM keycore_orders WHERE id = $1",
+        [order],
+      );
+      expect(stored.rows).toEqual([
+        {
+          status: "AWAITING_PAYMENT",
+          payment_status: "PENDING",
+          procurement_status: "NOT_STARTED",
+          fulfillment_status: "NOT_STARTED",
+          risk_status: "NOT_EVALUATED",
+        },
+      ]);
+      const audit = await database.query(
+        "SELECT actor, entity, metadata FROM audit_events WHERE event_type = 'FRAUD_MANUAL_REVIEW_RESOLVED'",
+      );
+      expect(audit.rows).toEqual([
+        {
+          actor: { type: "ADMIN", id: reviewer.adminId },
+          entity: { type: "FRAUD_RISK", id: reviewId },
+          metadata: { orderId: order, resolution: "APPROVED" },
+        },
+      ]);
+
+      const stale = await openStagingReview(database);
+      await database.query(
+        "UPDATE keycore_orders SET payment_status = 'AUTHORIZED' WHERE id = $1",
+        [stale.order],
+      );
+      await expect(
+        port.decide({ ...command, reviewId: stale.reviewId }),
+      ).resolves.toBe("CONFLICT");
+      await expect(
+        repository(database).findFraudReviewCaseById(stale.reviewId),
+      ).resolves.toMatchObject({ status: "OPEN" });
+
+      const external = await openStagingReview(database, false);
+      await expect(port.canDecide(reviewer, external.reviewId)).resolves.toBe(
+        false,
+      );
+      await expect(
+        port.decide({ ...command, reviewId: external.reviewId }),
+      ).resolves.toBe("UNAVAILABLE");
+    });
+  }, 30_000);
+
+  it("serializes opposing operator decisions and rolls back a decision if its audit write fails", async () => {
+    await withDatabase(async (database) => {
+      const { reviewId } = await openStagingReview(database);
+      const pool = new Pool({
+        connectionString,
+        options: `-c search_path=${database.schemaName},public`,
+      });
+      const command = {
+        principal: reviewer,
+        reviewId,
+        correlationId: correlationId("admin-fraud-decision-race"),
+      };
+      try {
+        const port = new PostgresStagingFraudDecisions(
+          new PostgresTransactionBoundary(pool),
+          () => now,
+        );
+        const results = await Promise.all([
+          port.decide({ ...command, resolution: "APPROVE" }),
+          port.decide({
+            ...command,
+            resolution: "REJECT",
+            principal: {
+              ...reviewer,
+              adminId: "a1000000-0000-4000-8000-000000000002",
+            },
+          }),
+        ]);
+        expect(results.sort()).toEqual(["CONFLICT", "DECIDED"]);
+        const audit = await database.query(
+          "SELECT metadata->>'resolution' AS resolution FROM audit_events WHERE event_type = 'FRAUD_MANUAL_REVIEW_RESOLVED'",
+        );
+        expect(audit.rows).toHaveLength(1);
+        await expect(
+          repository(database).findFraudReviewCaseById(reviewId),
+        ).resolves.toMatchObject({ status: audit.rows[0]?.resolution });
+
+        const reject = await openStagingReview(database);
+        await expect(
+          port.decide({
+            ...command,
+            reviewId: reject.reviewId,
+            resolution: "REJECT",
+          }),
+        ).resolves.toBe("DECIDED");
+        await expect(
+          repository(database).findFraudReviewCaseById(reject.reviewId),
+        ).resolves.toMatchObject({ status: "REJECTED" });
+
+        const rollback = await openStagingReview(database);
+        await database.query(
+          "ALTER TABLE audit_events ADD CONSTRAINT test_reject_review_audit CHECK (event_type <> 'FRAUD_MANUAL_REVIEW_RESOLVED') NOT VALID",
+        );
+        await expect(
+          port.decide({
+            ...command,
+            reviewId: rollback.reviewId,
+            resolution: "APPROVE",
+          }),
+        ).resolves.toBe("UNAVAILABLE");
+        await expect(
+          repository(database).findFraudReviewCaseById(rollback.reviewId),
+        ).resolves.toMatchObject({ status: "OPEN" });
+      } finally {
+        await pool.end();
+      }
+    });
+  }, 30_000);
+
+  it("aggregates the full admin review queue independently of filters and page size", async () => {
+    await withDatabase(async (database) => {
+      const admin = new PostgresAdminOperationsRepository(database);
+      await expect(admin.fraudReviewMetrics()).resolves.toEqual({
+        total: 0,
+        open: 0,
+        approved: 0,
+        rejected: 0,
+        cancelled: 0,
+        oldestOpenAt: null,
+        decisionSampleSize: 0,
+        averageDecisionSeconds: null,
+      });
+      const order = await createOrder(database, {
+        paymentStatus: "PENDING",
+        status: "AWAITING_PAYMENT",
+      });
+      const service = new FraudRiskService({
+        now: () => now,
+        repository: repository(database),
+      });
+      await service.evaluateOrder({
+        correlationId: correlationId("pg-fraud-metrics"),
+        orderId: order,
+      });
+      await database.query(
+        `
+        INSERT INTO fraud_manual_review_cases(
+          id, order_id, source, status, evaluation_id, fact_fingerprint,
+          reason_codes, opened_at, resolved_at, resolution, operator_reference
+        )
+        SELECT gen_random_uuid(), review.order_id, review.source, states.status,
+          review.evaluation_id, review.fact_fingerprint, review.reason_codes,
+          review.opened_at, review.opened_at + states.elapsed, states.status, 'synthetic-operator'
+        FROM fraud_manual_review_cases review
+        CROSS JOIN (VALUES
+          ('APPROVED', interval '10 minutes'),
+          ('REJECTED', interval '30 minutes'),
+          ('CANCELLED', interval '2 hours'),
+          ('REJECTED', interval '-1 minute')
+        ) AS states(status, elapsed)
+        WHERE review.order_id = $1 AND review.status = 'OPEN'
+      `,
+        [order],
+      );
+      const { items } = await admin.listFraudReviews({
+        limit: 1,
+        status: "APPROVED",
+      });
+      expect(items).toMatchObject([{ status: "APPROVED" }]);
+      const [approved] = items;
+      if (!approved) throw new Error("Expected an approved review");
+      await expect(admin.findFraudReview(approved.reviewId)).resolves.toEqual(
+        approved,
+      );
+      await expect(admin.findFraudReview(randomUUID())).resolves.toBeNull();
+      const history = await admin.listFraudReviewHistory(
+        order,
+        approved.reviewId,
+      );
+      expect(history.map((entry) => entry.status)).toEqual([
+        "CANCELLED",
+        "REJECTED",
+      ]);
+      expect(history.map((entry) => entry.resolvedAt.toISOString())).toEqual([
+        "2026-08-27T12:00:00.000Z",
+        "2026-08-27T10:30:00.000Z",
+      ]);
+      expect(history[0]).not.toHaveProperty("reasonCodes");
+      await expect(
+        admin.listFraudReviewHistory(randomUUID(), approved.reviewId),
+      ).resolves.toEqual([]);
+      const orders = new PostgresAdminOrderReadRepository(database);
+      const context = await orders.findSummary(orderId(approved.orderId));
+      expect(context).toMatchObject({
+        orderId: order,
+        paymentStatus: "PENDING",
+      });
+      expect(context).not.toHaveProperty("guestClaimStatus");
+      expect(context).not.toHaveProperty("encryptedSecretAvailable");
+      expect(context).not.toHaveProperty("externalSupplierOrderId");
+      expect(context?.operatorReference).toBe(approved.orderReference);
+      for (const search of [
+        approved.orderReference,
+        approved.orderReference.toLowerCase(),
+        approved.reviewId,
+        approved.orderId,
+      ]) {
+        await expect(
+          admin.listFraudReviews({ limit: 1, status: "APPROVED", search }),
+        ).resolves.toMatchObject({
+          items: [
+            {
+              reviewId: approved.reviewId,
+              orderReference: approved.orderReference,
+            },
+          ],
+        });
+      }
+      await expect(admin.fraudReviewMetrics()).resolves.toEqual({
+        total: 5,
+        open: 1,
+        approved: 1,
+        rejected: 2,
+        cancelled: 1,
+        oldestOpenAt: now,
+        decisionSampleSize: 2,
+        averageDecisionSeconds: 1200,
+      });
+    });
+  }, 30_000);
+
+  it("counts openings and decisions on separate Berlin dates in the bounded trend", async () => {
+    await withDatabase(async (database) => {
+      const asOf = new Date("2026-08-27T22:15:00Z");
+      const admin = new PostgresAdminOperationsRepository(database);
+      const empty = await admin.fraudReviewTrend(asOf);
+      expect(empty).toHaveLength(14);
+      expect(empty[0]).toEqual({
+        date: "2026-08-15",
+        opened: 0,
+        approved: 0,
+        rejected: 0,
+      });
+      expect(empty.at(-1)).toEqual({
+        date: "2026-08-28",
+        opened: 0,
+        approved: 0,
+        rejected: 0,
+      });
+      const order = await createOrder(database, {
+        paymentStatus: "PENDING",
+        status: "AWAITING_PAYMENT",
+      });
+      const service = new FraudRiskService({
+        now: () => now,
+        repository: repository(database),
+      });
+      await service.evaluateOrder({
+        correlationId: correlationId("pg-fraud-trend"),
+        orderId: order,
+      });
+      await database.query(
+        `
+        INSERT INTO fraud_manual_review_cases(
+          id, order_id, source, status, evaluation_id, fact_fingerprint,
+          reason_codes, opened_at, resolved_at, resolution, operator_reference
+        )
+        SELECT gen_random_uuid(), review.order_id, review.source, cases.status,
+          review.evaluation_id, review.fact_fingerprint, review.reason_codes,
+          cases.opened, cases.resolved, cases.status, 'synthetic-operator'
+        FROM fraud_manual_review_cases review
+        CROSS JOIN (VALUES
+          ('APPROVED', timestamptz '2026-08-14 21:59Z', timestamptz '2026-08-14 22:00Z'),
+          ('REJECTED', timestamptz '2026-08-27 21:59Z', timestamptz '2026-08-27 22:01Z'),
+          ('CANCELLED', timestamptz '2026-08-27 22:02Z', timestamptz '2026-08-27 22:03Z'),
+          ('APPROVED', timestamptz '2026-08-27 22:16Z', timestamptz '2026-08-27 22:18Z'),
+          ('REJECTED', timestamptz '2026-08-27 22:05Z', timestamptz '2026-08-27 22:04Z')
+        ) AS cases(status, opened, resolved)
+        WHERE review.order_id = $1 AND review.status = 'OPEN'
+        `,
+        [order],
+      );
+      const trend = await admin.fraudReviewTrend(asOf);
+      expect(trend).toHaveLength(14);
+      expect(
+        trend.filter((day) => day.opened || day.approved || day.rejected),
+      ).toEqual([
+        { date: "2026-08-15", opened: 0, approved: 1, rejected: 0 },
+        { date: "2026-08-27", opened: 2, approved: 0, rejected: 0 },
+        { date: "2026-08-28", opened: 2, approved: 0, rejected: 1 },
+      ]);
+    });
+  }, 30_000);
+
   it("persists idempotent evaluations, re-evaluates changed facts and keeps one open fraud case", async () => {
     await withDatabase(async (database) => {
       const order = await createOrder(database, {
@@ -433,6 +768,7 @@ const createOrder = async (
     readonly checkoutEmailNormalized?: string | null;
     readonly customerId?: string | null;
     readonly createdAt?: Date;
+    readonly stagingSynthetic?: boolean;
   },
 ): Promise<OrderId> => {
   const productId = randomUUID();
@@ -451,7 +787,7 @@ const createOrder = async (
         tax_policy_version, fee_policy_version, status, record_version,
         idempotency_key, idempotency_fingerprint, correlation_id, created_at, expires_at
       )
-      VALUES ($1, $2, 'EUR', 2999, $3, $4, 'pricing-v1', 1, 'tax-v1', 'fee-v1',
+      VALUES ($1, $2, 'EUR', 2999, $3, $4, 'pricing-v1', 1, $9, 'fee-v1',
         'CONSUMED', 1, $5, $6, 'pg-fraud-correlation', $7, $8)
     `,
     [
@@ -463,6 +799,7 @@ const createOrder = async (
       `fingerprint-${priceLockId}`,
       createdAt,
       new Date(now.getTime() + 60_000),
+      input.stagingSynthetic ? "staging-synthetic-tax-v1" : "tax-v1",
     ],
   );
   await database.query(
@@ -484,12 +821,36 @@ const createOrder = async (
       input.checkoutEmailNormalized ?? null,
       input.status,
       input.paymentStatus,
-      `order-${createdOrderId}`,
+      input.stagingSynthetic
+        ? `staging:checkout:order:${createdOrderId}`
+        : `order-${createdOrderId}`,
       `fingerprint-${createdOrderId}`,
       createdAt,
     ],
   );
   return createdOrderId;
+};
+
+const openStagingReview = async (
+  database: PostgresTestDatabase,
+  stagingSynthetic = true,
+) => {
+  const order = await createOrder(database, {
+    status: "AWAITING_PAYMENT",
+    paymentStatus: "PENDING",
+    stagingSynthetic,
+  });
+  const risk = new FraudRiskService({
+    repository: repository(database),
+    now: () => now,
+  });
+  const result = await risk.evaluateOrder({
+    orderId: order,
+    correlationId: correlationId("test-open-staging-fraud-review"),
+  });
+  if (result.status !== "EVALUATED" || !result.reviewCase)
+    throw new Error("Expected an open review");
+  return { order, reviewId: result.reviewCase.caseId };
 };
 
 const createCustomer = async (

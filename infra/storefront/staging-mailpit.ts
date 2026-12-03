@@ -1,4 +1,5 @@
 import type {
+  AdminPasswordResetDeliveryPort,
   CorrelationId,
   GuestOrderClaimDeliveryPort,
   OrderId,
@@ -13,11 +14,15 @@ export interface StagingReadinessNotificationPort {
 }
 
 export class MailpitStagingTransport
-  implements GuestOrderClaimDeliveryPort, StagingReadinessNotificationPort
+  implements
+    AdminPasswordResetDeliveryPort,
+    GuestOrderClaimDeliveryPort,
+    StagingReadinessNotificationPort
 {
   private readonly endpoint: string;
+  private readonly adminOrigin: string;
 
-  public constructor(baseUrl: string) {
+  public constructor(baseUrl: string, adminOrigin = "http://127.0.0.1:18081") {
     const parsed = new URL(baseUrl);
     if (
       parsed.protocol !== "http:" ||
@@ -32,6 +37,44 @@ export class MailpitStagingTransport
       throw new Error("Internal staging Mailpit URL is required");
     }
     this.endpoint = `${parsed.origin}/api/v1/send`;
+    const parsedAdminOrigin = new URL(adminOrigin);
+    const localHttp =
+      parsedAdminOrigin.protocol === "http:" &&
+      ["127.0.0.1", "localhost", "::1"].includes(parsedAdminOrigin.hostname);
+    if (
+      (!localHttp && parsedAdminOrigin.protocol !== "https:") ||
+      parsedAdminOrigin.username ||
+      parsedAdminOrigin.password ||
+      parsedAdminOrigin.pathname !== "/" ||
+      parsedAdminOrigin.search ||
+      parsedAdminOrigin.hash
+    ) {
+      throw new Error("Admin staging origin is required");
+    }
+    this.adminOrigin = parsedAdminOrigin.origin;
+  }
+
+  public async sendPasswordReset(input: {
+    readonly emailNormalized: string;
+    readonly expiresAt: Date;
+    readonly rawToken: string;
+    readonly invitation?: boolean;
+  }): Promise<{ readonly status: "ACCEPTED" | "FAILED" }> {
+    return this.send(
+      input.emailNormalized,
+      input.invitation
+        ? "KeyRaNo Admin: Kennwort vergeben"
+        : "KeyRaNo Admin-Passwort zurücksetzen",
+      [
+        input.invitation
+          ? "Für Sie wurde ein KeyRaNo Admin-Profil angelegt. Vergeben Sie ein Kennwort, um sich anmelden zu können."
+          : "Für Ihr KeyRaNo Admin-Konto wurde eine Passwortänderung angefordert.",
+        `Anmeldekennung: ${input.emailNormalized}`,
+        `Einmaliger Link: ${this.adminOrigin}/admin/password-reset/${encodeURIComponent(input.rawToken)}`,
+        `Gültig bis: ${input.expiresAt.toISOString()}`,
+        "Falls Sie diese Änderung nicht angefordert haben, ignorieren Sie diese Nachricht.",
+      ].join("\n\n"),
+    );
   }
 
   public async sendGuestOrderClaim(input: {
@@ -70,6 +113,22 @@ export class MailpitStagingTransport
       input.emailNormalized,
       "Dein synthetischer KeyRaNo Kauf ist bereit",
       "Dein Kauf ist jetzt in deinem KeyRaNo-Konto bereit. Melde dich an und öffne „Meine Käufe“. Diese Nachricht enthält keinen Produktschlüssel.",
+    );
+  }
+
+  public async sendSupportConfirmation(
+    emailNormalized: string,
+    caseId: string,
+  ): Promise<{ readonly status: "ACCEPTED" | "FAILED" }> {
+    if (!isSyntheticRecipient(emailNormalized)) return { status: "FAILED" };
+    return this.send(
+      emailNormalized,
+      "KeyRaNo: Ihre Supportanfrage ist eingegangen",
+      [
+        "Wir haben Ihre Supportanfrage erhalten.",
+        `Support-ID: ${caseId.slice(0, 13)}`,
+        "Den Status finden Sie in Ihrem Kundenkonto unter „Support“.",
+      ].join("\n\n"),
     );
   }
 

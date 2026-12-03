@@ -24,7 +24,7 @@ authorization decision.
 | Support                | `SUPPORT_VIEW` / `SUPPORT_MANAGE`                       | Case detail, visibility-aware notes, priority and status transitions           |
 | Betrugsprüfung         | `FRAUD_REVIEW_VIEW`                                     | Read-only open-review visibility without customer-facing risk detail           |
 | Finanzen               | `FINANCE_VIEW`                                          | Captured/refunded operational totals, explicitly not accounting                |
-| Berichte & Statistiken | `REPORT_VIEW`                                           | Deterministic operational aggregates without invented analytics                |
+| Berichte & Statistiken | `REPORT_VIEW` + permission for each included topic      | Date-filtered aggregates, daily trends, prior-period comparisons and PDF       |
 | Mitarbeiter & Rollen   | existing staff capabilities                             | Existing least-privilege staff and grant administration                        |
 | Einstellungen          | `OPERATIONS_CONTROL_VIEW` / `OPERATIONS_CONTROL_MANAGE` | Versioned pause/resume of existing Operations Authority controls               |
 | Benachrichtigungen     | permission-filtered                                     | Live open support, fraud and paused-control states; no fabricated unread count |

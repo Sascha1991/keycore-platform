@@ -6,8 +6,21 @@ import {
 } from "node:crypto";
 
 import { validateAuditEvent, type AuditEvent } from "../domain/audit.js";
-import type { CorrelationId } from "../domain/identifiers.js";
+import type { CorrelationId, OrderId } from "../domain/identifiers.js";
 import type { AuditEventPort } from "../ports/core.js";
+import {
+  resolveAdminFinancePeriod,
+  type AdminFinanceDateRange,
+  type AdminFinancePeriodSelection,
+} from "./admin-finance.js";
+import {
+  adminReportAreas,
+  resolveAdminReportSelection,
+  type AdminReportAggregate,
+  type AdminReportArea,
+  type AdminReportRecords,
+  type AdminReportsWorkspace,
+} from "./admin-reports.js";
 import type {
   ChangeOperationsControlResult,
   OperationsCapability,
@@ -17,11 +30,17 @@ import type {
 import type {
   OperatorSupportCaseDetail,
   OperatorSupportCaseResult,
+  SupportCaseCategory,
   SupportCasePriority,
   SupportCaseResolutionCode,
   SupportCaseStatus,
   SupportMessageVisibility,
 } from "../support/support-cases.js";
+import {
+  availabilityStates,
+  platforms,
+  productTypes,
+} from "../domain/catalog.js";
 import {
   AdminAccessError,
   hasAdminCapability,
@@ -36,6 +55,14 @@ export interface AdminListQuery {
   readonly limit?: number;
 }
 
+export interface AdminCustomerQuery extends AdminListQuery {
+  readonly orderPresence?: string;
+  readonly registrationWindow?: string;
+  readonly registeredFrom?: string;
+  readonly registeredTo?: string;
+  readonly sort?: string;
+}
+
 export interface AdminReadCursor {
   readonly sortValue: string;
   readonly id: string;
@@ -47,7 +74,47 @@ export interface AdminCustomerSummary {
   readonly verificationState: "UNVERIFIED" | "VERIFIED";
   readonly orderCount: number;
   readonly lastOrderAt: Date | null;
+  readonly lastOrderReference: string | null;
+  readonly lastOrderStatus: string | null;
   readonly createdAt: Date;
+}
+
+export interface AdminCustomerMetrics {
+  readonly capturedPaymentVolumes: readonly {
+    readonly amountMinor: string;
+    readonly currency: string;
+  }[];
+  readonly customersWithOrders: number;
+  readonly newCustomersLast30Days: number;
+  readonly totalCustomers: number;
+  readonly verifiedCustomers: number;
+}
+
+export interface AdminCustomerPage extends AdminOperationsPage<AdminCustomerSummary> {
+  readonly metrics: AdminCustomerMetrics;
+  readonly totalCount: number;
+}
+
+export interface AdminCustomerListResult extends AdminCustomerPage {
+  readonly nextCursorValue?: string;
+  readonly limit: number;
+  readonly sort: AdminCustomerSort;
+}
+
+export type AdminCustomerSort =
+  "NEWEST" | "OLDEST" | "EMAIL_ASC" | "EMAIL_DESC";
+
+export interface AdminCustomerRepositoryListInput {
+  readonly search?: string;
+  readonly status?: string;
+  readonly orderPresence?:
+    "WITH_ORDERS" | "WITHOUT_ORDERS" | "WITH_CAPTURED_PAYMENT";
+  readonly registrationWindow?: "LAST_30_DAYS";
+  readonly registeredFrom?: Date;
+  readonly registeredTo?: Date;
+  readonly sort: AdminCustomerSort;
+  readonly limit: number;
+  readonly after?: AdminReadCursor;
 }
 
 export interface AdminProductSummary {
@@ -59,16 +126,189 @@ export interface AdminProductSummary {
   readonly active: boolean;
   readonly offerCount: number;
   readonly availableOfferCount: number;
+  readonly supplierCount: number;
+  readonly publicationState: "PUBLISHED" | "UNPUBLISHED";
+  readonly updatedAt: Date;
+}
+
+export type AdminProductSort =
+  "TITLE_ASC" | "TITLE_DESC" | "UPDATED_DESC" | "UPDATED_ASC";
+
+export type AdminProductQuickView = "ACTIVE" | "WITH_OFFERS" | "AVAILABLE";
+
+export const adminProductLifecycleValues = [
+  ...availabilityStates,
+  "ACTIVE",
+  "INACTIVE",
+  "ACTIVE_CANDIDATE",
+  "REVIEW_REQUIRED",
+  "REJECTED",
+] as const;
+
+export const adminProductPlatformValues = [...platforms, "PC"] as const;
+
+export interface AdminProductQuery extends AdminListQuery {
+  readonly platform?: string;
+  readonly productType?: string;
+  readonly offerState?: string;
+  readonly availability?: string;
+  readonly publication?: string;
+  readonly sort?: string;
+  readonly quickView?: string;
+}
+
+export interface AdminProductMetrics {
+  readonly totalProducts: number;
+  readonly activeProducts: number;
+  readonly productsWithOffers: number;
+  readonly availableProducts: number;
+}
+
+export interface AdminProductPage extends AdminOperationsPage<AdminProductSummary> {
+  readonly metrics: AdminProductMetrics;
+  readonly totalCount: number;
+}
+
+export interface AdminProductListResult extends AdminProductPage {
+  readonly nextCursorValue?: string;
+  readonly limit: number;
+  readonly sort: AdminProductSort;
+}
+
+export interface AdminProductRepositoryListInput {
+  readonly search?: string;
+  readonly lifecycle?: string;
+  readonly platform?: string;
+  readonly productType?: string;
+  readonly offerState?: "WITH_OFFERS" | "WITHOUT_OFFERS";
+  readonly availability?: "AVAILABLE" | "UNAVAILABLE";
+  readonly publication?: "PUBLISHED" | "UNPUBLISHED";
+  readonly quickView?: AdminProductQuickView;
+  readonly sort: AdminProductSort;
+  readonly limit: number;
+  readonly after?: AdminReadCursor;
+}
+
+export interface AdminProductIdentifierSummary {
+  readonly type: string;
+  readonly value: string;
+  readonly verified: boolean;
+}
+
+export interface AdminProductOfferSummary {
+  readonly offerId: string;
+  readonly supplierName: string;
+  readonly supplierOfferReference: string;
+  readonly availability: string;
+  readonly active: boolean;
+  readonly updatedAt: Date;
+}
+
+export interface AdminProductDetail extends AdminProductSummary {
+  readonly createdAt: Date;
+  readonly identifiers: readonly AdminProductIdentifierSummary[];
+  readonly offers: readonly AdminProductOfferSummary[];
+  readonly publicationStorefronts: readonly string[];
 }
 
 export interface AdminSupplierSummary {
   readonly supplierId: string;
   readonly supplierCode: string;
   readonly displayName: string;
+  readonly recordVersion: number;
   readonly productCount: number;
-  readonly activeOfferCount: number;
-  readonly lastSyncStatus: string | null;
-  readonly lastSyncAt: Date | null;
+  readonly mappedProductCount: number;
+  readonly reviewRequiredCount: number;
+  readonly currentOfferCount: number;
+  readonly availableOfferCount: number;
+  readonly latestSyncStatus: string | null;
+  readonly latestSyncAt: Date | null;
+  readonly lastSuccessfulSyncAt: Date | null;
+  readonly updatedAt: Date;
+  readonly integration: AdminSupplierIntegrationSummary | null;
+}
+
+export interface AdminSupplierIntegrationSummary {
+  readonly integrationId: string;
+  readonly adapterType: string;
+  readonly status: string;
+  readonly capabilities: readonly string[];
+  readonly credentialsConfigured: boolean;
+  readonly supportsConnectionTest: boolean;
+  readonly supportsManualSync: boolean;
+  readonly recordVersion: number;
+  readonly createdAt: Date;
+  readonly updatedAt: Date;
+}
+
+export type AdminSupplierSort =
+  "NAME_ASC" | "NAME_DESC" | "UPDATED_DESC" | "UPDATED_ASC";
+
+export type AdminSupplierQuickView =
+  "ATTENTION" | "WITH_PRODUCTS" | "WITH_OFFERS";
+
+export interface AdminSupplierQuery extends AdminListQuery {
+  readonly sync?: string;
+  readonly catalog?: string;
+  readonly offers?: string;
+  readonly sort?: string;
+  readonly quickView?: string;
+}
+
+export interface AdminSupplierMetrics {
+  readonly totalSuppliers: number;
+  readonly suppliersWithProducts: number;
+  readonly suppliersWithOffers: number;
+  readonly suppliersRequiringAttention: number;
+}
+
+export interface AdminSupplierPage extends AdminOperationsPage<AdminSupplierSummary> {
+  readonly metrics: AdminSupplierMetrics;
+  readonly totalCount: number;
+}
+
+export interface AdminSupplierListResult extends AdminSupplierPage {
+  readonly nextCursorValue?: string;
+  readonly limit: number;
+  readonly sort: AdminSupplierSort;
+}
+
+export interface AdminSupplierRepositoryListInput {
+  readonly search?: string;
+  readonly sync?: "SUCCEEDED" | "FAILED" | "RUNNING" | "NEVER";
+  readonly catalog?: "WITH_PRODUCTS" | "WITHOUT_PRODUCTS" | "OPEN_MAPPINGS";
+  readonly offers?:
+    "WITH_OFFERS" | "WITHOUT_OFFERS" | "AVAILABLE" | "NONE_AVAILABLE";
+  readonly quickView?: AdminSupplierQuickView;
+  readonly sort?: AdminSupplierSort;
+  readonly limit: number;
+  readonly after?: AdminReadCursor;
+}
+
+export interface AdminSupplierSyncRunSummary {
+  readonly runId: string;
+  readonly mode: string;
+  readonly status: string;
+  readonly startedAt: Date;
+  readonly completedAt: Date | null;
+  readonly failedAt: Date | null;
+}
+
+export interface AdminSupplierOfferSummary {
+  readonly offerId: string;
+  readonly supplierOfferReference: string;
+  readonly supplierProductTitle: string;
+  readonly canonicalProductTitle: string | null;
+  readonly availability: string;
+  readonly active: boolean;
+  readonly updatedAt: Date;
+}
+
+export interface AdminSupplierDetail extends AdminSupplierSummary {
+  readonly createdAt: Date;
+  readonly capabilities: readonly string[];
+  readonly recentSyncRuns: readonly AdminSupplierSyncRunSummary[];
+  readonly recentOffers: readonly AdminSupplierOfferSummary[];
 }
 
 export interface AdminSupportCaseSummary {
@@ -84,10 +324,40 @@ export interface AdminSupportCaseSummary {
 export interface AdminFraudReviewSummary {
   readonly reviewId: string;
   readonly orderId: string;
+  readonly orderReference: string;
   readonly status: string;
   readonly reasonCodes: readonly string[];
   readonly openedAt: Date;
   readonly resolvedAt: Date | null;
+}
+
+export interface AdminFraudReviewHistoryEntry {
+  readonly reviewId: string;
+  readonly status: string;
+  readonly resolvedAt: Date;
+}
+
+export interface AdminFraudReviewDetail {
+  readonly review: AdminFraudReviewSummary;
+  readonly history: readonly AdminFraudReviewHistoryEntry[];
+}
+
+export interface AdminFraudReviewMetrics {
+  readonly total: number;
+  readonly open: number;
+  readonly approved: number;
+  readonly rejected: number;
+  readonly cancelled: number;
+  readonly oldestOpenAt: Date | null;
+  readonly decisionSampleSize: number;
+  readonly averageDecisionSeconds: number | null;
+}
+
+export interface AdminFraudReviewDay {
+  readonly date: string;
+  readonly opened: number;
+  readonly approved: number;
+  readonly rejected: number;
 }
 
 export interface AdminOperationsControlSummary {
@@ -113,6 +383,58 @@ export interface AdminFinanceCurrencySummary {
   readonly partiallyRefundedOrders: number;
 }
 
+export interface AdminFinanceDailySummary extends AdminFinanceCurrencySummary {
+  readonly date: string;
+}
+
+export interface AdminFinanceEvent {
+  readonly orderId: string;
+  readonly orderReference: string;
+  readonly kind: (typeof adminCapturedPaymentVolumeStates)[number];
+  readonly occurredAt: Date;
+  readonly currency: string;
+  readonly amountMinor: string | null;
+}
+
+export interface AdminFinanceActivity {
+  readonly daily: readonly AdminFinanceDailySummary[];
+  readonly recent: readonly AdminFinanceEvent[];
+}
+
+export interface AdminFinanceWorkspace {
+  readonly period: AdminFinancePeriodSelection;
+  readonly totals: readonly AdminFinanceCurrencySummary[];
+  readonly activity: AdminFinanceActivity | null;
+  readonly previousTotals: readonly AdminFinanceCurrencySummary[];
+}
+
+const sumFinanceDays = (
+  days: readonly AdminFinanceDailySummary[],
+): readonly AdminFinanceCurrencySummary[] => {
+  const currencies = new Map<string, AdminFinanceCurrencySummary>();
+  for (const row of days) {
+    const current = currencies.get(row.currency);
+    currencies.set(row.currency, {
+      currency: row.currency,
+      capturedAmountMinor: (
+        BigInt(current?.capturedAmountMinor ?? "0") +
+        BigInt(row.capturedAmountMinor)
+      ).toString(),
+      refundedAmountMinor: (
+        BigInt(current?.refundedAmountMinor ?? "0") +
+        BigInt(row.refundedAmountMinor)
+      ).toString(),
+      capturedOrders: (current?.capturedOrders ?? 0) + row.capturedOrders,
+      refundedOrders: (current?.refundedOrders ?? 0) + row.refundedOrders,
+      partiallyRefundedOrders:
+        (current?.partiallyRefundedOrders ?? 0) + row.partiallyRefundedOrders,
+    });
+  }
+  return [...currencies.values()].sort((a, b) =>
+    a.currency.localeCompare(b.currency),
+  );
+};
+
 export interface AdminNotificationItem {
   readonly id: string;
   readonly category: "FRAUD" | "OPERATIONS" | "SUPPORT";
@@ -134,22 +456,44 @@ export interface AdminOperationsListResult<T> extends AdminOperationsPage<T> {
 
 export interface AdminOperationsRepository {
   listCustomers(
-    input: AdminRepositoryListInput,
-  ): Promise<AdminOperationsPage<AdminCustomerSummary>>;
+    input: AdminCustomerRepositoryListInput,
+  ): Promise<AdminCustomerPage>;
+  findCustomer(customerId: string): Promise<AdminCustomerSummary | null>;
   listProducts(
-    input: AdminRepositoryListInput,
-  ): Promise<AdminOperationsPage<AdminProductSummary>>;
+    input: AdminProductRepositoryListInput,
+  ): Promise<AdminProductPage>;
+  findProduct(productId: string): Promise<AdminProductDetail | null>;
   listSuppliers(
-    input: AdminRepositoryListInput,
-  ): Promise<AdminOperationsPage<AdminSupplierSummary>>;
+    input: AdminSupplierRepositoryListInput,
+  ): Promise<AdminSupplierPage>;
+  findSupplier(supplierId: string): Promise<AdminSupplierDetail | null>;
   listSupportCases(
     input: AdminRepositoryListInput,
   ): Promise<AdminOperationsPage<AdminSupportCaseSummary>>;
   listFraudReviews(
     input: AdminRepositoryListInput,
   ): Promise<AdminOperationsPage<AdminFraudReviewSummary>>;
+  fraudReviewMetrics(): Promise<AdminFraudReviewMetrics>;
+  fraudReviewTrend(asOf: Date): Promise<readonly AdminFraudReviewDay[]>;
+  findFraudReview(reviewId: string): Promise<AdminFraudReviewSummary | null>;
+  listFraudReviewHistory(
+    orderId: string,
+    reviewId: string,
+  ): Promise<readonly AdminFraudReviewHistoryEntry[]>;
   listOperationsControls(): Promise<readonly AdminOperationsControlSummary[]>;
   financeSummary(): Promise<readonly AdminFinanceCurrencySummary[]>;
+  reportAggregates(
+    range: AdminFinanceDateRange,
+    areas: readonly AdminReportArea[],
+    detail: boolean,
+  ): Promise<readonly AdminReportAggregate[]>;
+  reportRecords(
+    area: AdminReportArea,
+    kind: string,
+    range: AdminFinanceDateRange,
+    after?: AdminReadCursor,
+  ): Promise<AdminReportRecords>;
+  financeActivity(range: AdminFinanceDateRange): Promise<AdminFinanceActivity>;
 }
 
 export interface AdminOperationsControlMutationPort {
@@ -164,11 +508,29 @@ export interface AdminOperationsControlMutationPort {
   }): Promise<ChangeOperationsControlResult>;
 }
 
+export interface AdminSupportActor {
+  readonly adminId: string;
+  readonly displayName: string;
+  readonly employeeNumber: string | null;
+}
+
+export type AdminSupportCaseDetail = OperatorSupportCaseDetail & {
+  readonly operators?: readonly AdminSupportActor[];
+};
+
 export interface AdminSupportOperationsPort {
+  create(input: {
+    readonly principal: AdminPrincipal;
+    readonly correlationId: CorrelationId;
+    readonly category: SupportCaseCategory;
+    readonly priority: SupportCasePriority;
+    readonly message: string;
+    readonly orderId: OrderId | null;
+  }): Promise<OperatorSupportCaseResult>;
   detail(input: {
     readonly principal: AdminPrincipal;
     readonly caseId: string;
-  }): Promise<OperatorSupportCaseDetail | null>;
+  }): Promise<AdminSupportCaseDetail | null>;
   addNote(input: {
     readonly principal: AdminPrincipal;
     readonly caseId: string;
@@ -226,34 +588,269 @@ export class AdminOperationsService {
       );
   }
 
-  public listCustomers(
+  public async listCustomers(
     principal: AdminPrincipal,
-    query: AdminListQuery,
+    query: AdminCustomerQuery,
     correlationId: CorrelationId,
-  ) {
-    return this.list("customers", principal, query, correlationId, (input) =>
-      this.repository.listCustomers(input),
+  ): Promise<AdminCustomerListResult> {
+    this.require(principal, "CUSTOMER_VIEW");
+    const search = parseSearch(query.search);
+    const status = parseCustomerStatus(query.status);
+    const orderPresence = parseOrderPresence(query.orderPresence);
+    const registrationWindow = parseRegistrationWindow(
+      query.registrationWindow,
     );
+    const registeredFrom = parseCustomerDate(query.registeredFrom, false);
+    const registeredTo = parseCustomerDate(query.registeredTo, true);
+    if (
+      registeredFrom &&
+      registeredTo &&
+      registeredFrom.getTime() > registeredTo.getTime()
+    )
+      throw new AdminAccessError("ADMIN_INPUT_INVALID");
+    const sort = parseCustomerSort(query.sort);
+    const limit = parseLimit(query.limit);
+    const fingerprint = createHash("sha256")
+      .update(
+        JSON.stringify({
+          orderPresence,
+          registrationWindow,
+          registeredFrom: registeredFrom?.toISOString(),
+          registeredTo: registeredTo?.toISOString(),
+          search,
+          section: "customers",
+          sort,
+          status,
+        }),
+        "utf8",
+      )
+      .digest("hex");
+    const after = query.cursor
+      ? decodeCursor(query.cursor, fingerprint, this.cursorSecret)
+      : undefined;
+    const page = await this.repository.listCustomers({
+      ...(after ? { after } : {}),
+      ...(orderPresence ? { orderPresence } : {}),
+      ...(registrationWindow ? { registrationWindow } : {}),
+      ...(registeredFrom ? { registeredFrom } : {}),
+      ...(registeredTo ? { registeredTo } : {}),
+      ...(search ? { search } : {}),
+      ...(status ? { status } : {}),
+      limit,
+      sort,
+    });
+    await this.auditRead(
+      principal,
+      correlationId,
+      "ADMIN_CUSTOMERS_VIEWED",
+      page.items.length,
+    );
+    return {
+      ...page,
+      limit,
+      sort,
+      ...(page.nextCursor
+        ? {
+            nextCursorValue: encodeCursor(
+              page.nextCursor,
+              fingerprint,
+              this.cursorSecret,
+            ),
+          }
+        : {}),
+    };
   }
 
-  public listProducts(
+  public async customerDetail(
     principal: AdminPrincipal,
-    query: AdminListQuery,
+    customerId: string,
     correlationId: CorrelationId,
-  ) {
-    return this.list("products", principal, query, correlationId, (input) =>
-      this.repository.listProducts(input),
+  ): Promise<AdminCustomerSummary | null> {
+    this.require(principal, "CUSTOMER_VIEW");
+    if (!isUuid(customerId))
+      throw new AdminAccessError("ADMIN_RESOURCE_UNAVAILABLE");
+    const customer = await this.repository.findCustomer(customerId);
+    await this.auditRead(
+      principal,
+      correlationId,
+      "ADMIN_CUSTOMER_DETAIL_VIEWED",
+      customer ? 1 : 0,
     );
+    return customer;
   }
 
-  public listSuppliers(
+  public async listProducts(
     principal: AdminPrincipal,
-    query: AdminListQuery,
+    query: AdminProductQuery,
     correlationId: CorrelationId,
-  ) {
-    return this.list("suppliers", principal, query, correlationId, (input) =>
-      this.repository.listSuppliers(input),
+  ): Promise<AdminProductListResult> {
+    this.require(principal, "CATALOG_VIEW");
+    const search = parseSearch(query.search);
+    const lifecycle = parseProductLifecycle(query.status);
+    const platform = parseAllowed(query.platform, adminProductPlatformValues);
+    const productType = parseAllowed(query.productType, productTypes);
+    const offerState = parseAllowed(query.offerState, [
+      "WITH_OFFERS",
+      "WITHOUT_OFFERS",
+    ] as const);
+    const availability = parseAllowed(query.availability, [
+      "AVAILABLE",
+      "UNAVAILABLE",
+    ] as const);
+    const publication = parseAllowed(query.publication, [
+      "PUBLISHED",
+      "UNPUBLISHED",
+    ] as const);
+    const quickView = parseAllowed(query.quickView, [
+      "ACTIVE",
+      "WITH_OFFERS",
+      "AVAILABLE",
+    ] as const);
+    const sort = parseProductSort(query.sort);
+    const limit = parseProductLimit(query.limit);
+    const fingerprint = createHash("sha256")
+      .update(
+        JSON.stringify({
+          availability,
+          lifecycle,
+          offerState,
+          platform,
+          productType,
+          publication,
+          quickView,
+          search,
+          section: "products",
+          sort,
+        }),
+        "utf8",
+      )
+      .digest("hex");
+    const after = query.cursor
+      ? decodeCursor(query.cursor, fingerprint, this.cursorSecret)
+      : undefined;
+    const page = await this.repository.listProducts({
+      ...(after ? { after } : {}),
+      ...(availability ? { availability } : {}),
+      ...(lifecycle ? { lifecycle } : {}),
+      ...(offerState ? { offerState } : {}),
+      ...(platform ? { platform } : {}),
+      ...(productType ? { productType } : {}),
+      ...(publication ? { publication } : {}),
+      ...(quickView ? { quickView } : {}),
+      ...(search ? { search } : {}),
+      limit,
+      sort,
+    });
+    await this.auditRead(
+      principal,
+      correlationId,
+      "ADMIN_PRODUCTS_VIEWED",
+      page.items.length,
     );
+    return {
+      ...page,
+      limit,
+      sort,
+      ...(page.nextCursor
+        ? {
+            nextCursorValue: encodeCursor(
+              page.nextCursor,
+              fingerprint,
+              this.cursorSecret,
+            ),
+          }
+        : {}),
+    };
+  }
+
+  public async productDetail(
+    principal: AdminPrincipal,
+    productId: string,
+    correlationId: CorrelationId,
+  ): Promise<AdminProductDetail | null> {
+    this.require(principal, "CATALOG_VIEW");
+    if (!isUuid(productId))
+      throw new AdminAccessError("ADMIN_RESOURCE_UNAVAILABLE");
+    const product = await this.repository.findProduct(productId);
+    await this.auditRead(
+      principal,
+      correlationId,
+      "ADMIN_PRODUCT_DETAIL_VIEWED",
+      product ? 1 : 0,
+    );
+    return product;
+  }
+
+  public async listSuppliers(
+    principal: AdminPrincipal,
+    query: AdminSupplierQuery,
+    correlationId: CorrelationId,
+  ): Promise<AdminSupplierListResult> {
+    this.require(principal, "SUPPLIER_VIEW");
+    const search = parseSearch(query.search);
+    const sync = parseSupplierSync(query.sync);
+    const catalog = parseSupplierCatalog(query.catalog);
+    const offers = parseSupplierOffers(query.offers);
+    const quickView = parseSupplierQuickView(query.quickView);
+    const sort = parseSupplierSort(query.sort);
+    const limit = parseLimit(query.limit);
+    const fingerprint = createHash("sha256")
+      .update(
+        JSON.stringify({ catalog, offers, quickView, search, sort, sync }),
+        "utf8",
+      )
+      .digest("hex");
+    const after = query.cursor
+      ? decodeCursor(query.cursor, fingerprint, this.cursorSecret)
+      : undefined;
+    const page = await this.repository.listSuppliers({
+      ...(after ? { after } : {}),
+      ...(catalog ? { catalog } : {}),
+      ...(offers ? { offers } : {}),
+      ...(quickView ? { quickView } : {}),
+      ...(search ? { search } : {}),
+      ...(sync ? { sync } : {}),
+      limit,
+      sort,
+    });
+    await this.auditRead(
+      principal,
+      correlationId,
+      "ADMIN_SUPPLIERS_VIEWED",
+      page.items.length,
+    );
+    return {
+      ...page,
+      limit,
+      sort,
+      ...(page.nextCursor
+        ? {
+            nextCursorValue: encodeCursor(
+              page.nextCursor,
+              fingerprint,
+              this.cursorSecret,
+            ),
+          }
+        : {}),
+    };
+  }
+
+  public async supplierDetail(
+    principal: AdminPrincipal,
+    supplierId: string,
+    correlationId: CorrelationId,
+  ): Promise<AdminSupplierDetail | null> {
+    this.require(principal, "SUPPLIER_VIEW");
+    if (!isUuid(supplierId))
+      throw new AdminAccessError("ADMIN_RESOURCE_UNAVAILABLE");
+    const supplier = await this.repository.findSupplier(supplierId);
+    await this.auditRead(
+      principal,
+      correlationId,
+      "ADMIN_SUPPLIER_DETAIL_VIEWED",
+      supplier ? 1 : 0,
+    );
+    return supplier;
   }
 
   public listSupportCases(
@@ -266,14 +863,55 @@ export class AdminOperationsService {
     );
   }
 
-  public listFraudReviews(
+  public async listFraudReviews(
     principal: AdminPrincipal,
     query: AdminListQuery,
     correlationId: CorrelationId,
   ) {
-    return this.list("fraud", principal, query, correlationId, (input) =>
-      this.repository.listFraudReviews(input),
+    const page = await this.list(
+      "fraud",
+      principal,
+      query,
+      correlationId,
+      (input) => this.repository.listFraudReviews(input),
     );
+    const [metrics, trend] = await Promise.all([
+      this.fraudReviewMetrics(principal),
+      this.repository.fraudReviewTrend(this.now()),
+    ]);
+    return { ...page, metrics, trend };
+  }
+
+  public async fraudReviewMetrics(
+    principal: AdminPrincipal,
+  ): Promise<AdminFraudReviewMetrics> {
+    this.require(principal, "FRAUD_REVIEW_VIEW");
+    return this.repository.fraudReviewMetrics();
+  }
+
+  public async fraudReviewDetail(
+    principal: AdminPrincipal,
+    reviewId: string,
+    correlationId: CorrelationId,
+  ): Promise<AdminFraudReviewDetail | null> {
+    this.require(principal, "FRAUD_REVIEW_VIEW");
+    if (!isUuid(reviewId))
+      throw new AdminAccessError("ADMIN_RESOURCE_UNAVAILABLE");
+    const review = await this.repository.findFraudReview(reviewId);
+    const history = review
+      ? await this.repository.listFraudReviewHistory(
+          review.orderId,
+          review.reviewId,
+        )
+      : [];
+    await this.auditRead(
+      principal,
+      correlationId,
+      "ADMIN_FRAUD_DETAIL_VIEWED",
+      review ? 1 : 0,
+      review ? { id: review.reviewId, type: "FRAUD_RISK" } : undefined,
+    );
+    return review ? { review, history } : null;
   }
 
   public async controls(
@@ -321,6 +959,19 @@ export class AdminOperationsService {
     return detail;
   }
 
+  public async createSupportCase(
+    principal: AdminPrincipal,
+    input: Omit<
+      Parameters<AdminSupportOperationsPort["create"]>[0],
+      "principal"
+    >,
+  ) {
+    this.require(principal, "SUPPORT_MANAGE");
+    if (!this.supportOperations)
+      throw new AdminAccessError("ADMIN_RESOURCE_UNAVAILABLE");
+    return this.supportOperations.create({ ...input, principal });
+  }
+
   public async addSupportNote(
     principal: AdminPrincipal,
     input: Omit<
@@ -363,31 +1014,127 @@ export class AdminOperationsService {
   public async finance(
     principal: AdminPrincipal,
     correlationId: CorrelationId,
-  ) {
+    query = new URLSearchParams(),
+  ): Promise<AdminFinanceWorkspace> {
     this.require(principal, "FINANCE_VIEW");
-    const result = await this.repository.financeSummary();
+    const period = resolveAdminFinancePeriod(query, this.now());
+    const [activity, previous] = await Promise.all([
+      period.range ? this.repository.financeActivity(period.range) : null,
+      period.previous ? this.repository.financeActivity(period.previous) : null,
+    ]);
+    const totals = activity
+      ? sumFinanceDays(activity.daily)
+      : await this.repository.financeSummary();
     await this.auditRead(
       principal,
       correlationId,
       "ADMIN_FINANCE_VIEWED",
-      result.length,
+      totals.length,
     );
-    return result;
+    return {
+      period,
+      totals,
+      activity,
+      previousTotals: previous ? sumFinanceDays(previous.daily) : [],
+    };
+  }
+
+  public async exportFinance(
+    principal: AdminPrincipal,
+    correlationId: CorrelationId,
+    query: URLSearchParams,
+  ): Promise<readonly AdminFinanceDailySummary[]> {
+    this.require(principal, "FINANCE_VIEW");
+    const { range } = resolveAdminFinancePeriod(query, this.now());
+    if (!range) throw new AdminAccessError("ADMIN_INPUT_INVALID");
+    const result = await this.repository.financeActivity(range);
+    await this.auditRead(
+      principal,
+      correlationId,
+      "ADMIN_FINANCE_EXPORTED",
+      result.daily.length,
+    );
+    return result.daily;
   }
 
   public async reports(
     principal: AdminPrincipal,
     correlationId: CorrelationId,
-  ) {
+    query: URLSearchParams,
+    exportPdf = false,
+  ): Promise<AdminReportsWorkspace> {
     this.require(principal, "REPORT_VIEW");
-    const result = await this.repository.financeSummary();
+    const selection = resolveAdminReportSelection(
+      principal,
+      query,
+      this.now(),
+      exportPdf,
+    );
+    const { range, areas, previous } = selection;
+    const [current, comparison] = await Promise.all([
+      this.repository.reportAggregates(range, areas, true),
+      previous ? this.repository.reportAggregates(previous, areas, false) : [],
+    ]);
     await this.auditRead(
       principal,
       correlationId,
-      "ADMIN_REPORTS_VIEWED",
-      result.length,
+      exportPdf ? "ADMIN_REPORTS_EXPORTED" : "ADMIN_REPORTS_VIEWED",
+      current.filter((row) => row.bucket === "total").length,
     );
-    return result;
+    return { ...selection, current, comparison };
+  }
+
+  public async reportRecords(
+    principal: AdminPrincipal,
+    correlationId: CorrelationId,
+    selection: AdminReportsWorkspace,
+    kind: string,
+    cursor?: string,
+  ): Promise<AdminReportRecords> {
+    this.require(principal, "REPORT_VIEW");
+    const area = selection.area;
+    if (area === "overview") throw new AdminAccessError("ADMIN_INPUT_INVALID");
+    this.require(principal, adminReportAreas[area]);
+    const fingerprint = createHash("sha256")
+      .update(
+        JSON.stringify({
+          section: "report-records",
+          area,
+          kind,
+          ...selection.range,
+        }),
+      )
+      .digest("hex");
+    const after = cursor
+      ? decodeCursor(cursor, fingerprint, this.cursorSecret)
+      : undefined;
+    const result = await this.repository.reportRecords(
+      area,
+      kind,
+      selection.range,
+      after,
+    );
+    const records = result.records.slice(0, 25);
+    const last = records.at(-1);
+    await this.auditRead(
+      principal,
+      correlationId,
+      "ADMIN_REPORT_RECORDS_VIEWED",
+      records.length,
+    );
+    return {
+      ...result,
+      records,
+      ...(last && result.records.length > records.length
+        ? {
+            nextCursorValue: encodeCursor(
+              { id: last.id, sortValue: last.date },
+              fingerprint,
+              this.cursorSecret,
+            ),
+          }
+        : {}),
+    };
   }
 
   public async notifications(
@@ -424,8 +1171,8 @@ export class AdminOperationsService {
       items.push(
         ...fraud.items.map((item) => ({
           category: "FRAUD" as const,
-          detail: `Bestellung ${item.orderId}`,
-          href: "/admin/fraud",
+          detail: `Bestellung ${item.orderReference}`,
+          href: `/admin/fraud/${encodeURIComponent(item.reviewId)}`,
           id: `fraud:${item.reviewId}`,
           occurredAt: item.openedAt,
           title: "Manuelle Betrugsprüfung erforderlich",
@@ -523,12 +1270,16 @@ export class AdminOperationsService {
     correlationId: CorrelationId,
     action: string,
     resultCount: number,
+    entity: AuditEvent["entity"] = {
+      id: "admin-operations",
+      type: "ADMIN_PORTAL",
+    },
   ): Promise<void> {
     await this.audit.append(
       validateAuditEvent({
         actor: { id: principal.adminId, type: "ADMIN" },
         correlationId,
-        entity: { id: "admin-operations", type: "ADMIN_PORTAL" },
+        entity,
         environment: this.environment,
         eventType: "ADMIN_ACTION",
         metadata: { action, resultCount },
@@ -556,6 +1307,122 @@ const parseStatus = (value: string | undefined): string | undefined => {
     throw new AdminAccessError("ADMIN_INPUT_INVALID");
   return normalized;
 };
+
+const parseAllowed = <T extends string>(
+  value: string | undefined,
+  allowed: readonly T[],
+): T | undefined => {
+  if (!value) return undefined;
+  if (!allowed.includes(value as T))
+    throw new AdminAccessError("ADMIN_INPUT_INVALID");
+  return value as T;
+};
+
+const parseProductLifecycle = (value: string | undefined) =>
+  parseAllowed(value, adminProductLifecycleValues);
+
+const parseProductSort = (value: string | undefined): AdminProductSort => {
+  if (!value) return "TITLE_ASC";
+  if (
+    !["TITLE_ASC", "TITLE_DESC", "UPDATED_DESC", "UPDATED_ASC"].includes(value)
+  )
+    throw new AdminAccessError("ADMIN_INPUT_INVALID");
+  return value as AdminProductSort;
+};
+
+const parseProductLimit = (value: number | undefined): number => {
+  if (value === undefined) return 10;
+  if (![10, 25, 50].includes(value))
+    throw new AdminAccessError("ADMIN_INPUT_INVALID");
+  return value;
+};
+
+const parseSupplierSync = (value: string | undefined) =>
+  parseAllowed(value, ["SUCCEEDED", "FAILED", "RUNNING", "NEVER"] as const);
+
+const parseSupplierCatalog = (value: string | undefined) =>
+  parseAllowed(value, [
+    "WITH_PRODUCTS",
+    "WITHOUT_PRODUCTS",
+    "OPEN_MAPPINGS",
+  ] as const);
+
+const parseSupplierOffers = (value: string | undefined) =>
+  parseAllowed(value, [
+    "WITH_OFFERS",
+    "WITHOUT_OFFERS",
+    "AVAILABLE",
+    "NONE_AVAILABLE",
+  ] as const);
+
+const parseSupplierQuickView = (value: string | undefined) =>
+  parseAllowed(value, ["ATTENTION", "WITH_PRODUCTS", "WITH_OFFERS"] as const);
+
+const parseSupplierSort = (value: string | undefined): AdminSupplierSort => {
+  if (!value) return "NAME_ASC";
+  if (!["NAME_ASC", "NAME_DESC", "UPDATED_DESC", "UPDATED_ASC"].includes(value))
+    throw new AdminAccessError("ADMIN_INPUT_INVALID");
+  return value as AdminSupplierSort;
+};
+
+const parseCustomerStatus = (
+  value: string | undefined,
+): "VERIFIED" | "UNVERIFIED" | undefined => {
+  const status = parseStatus(value);
+  if (!status) return undefined;
+  if (status !== "VERIFIED" && status !== "UNVERIFIED")
+    throw new AdminAccessError("ADMIN_INPUT_INVALID");
+  return status;
+};
+
+const parseOrderPresence = (
+  value: string | undefined,
+): "WITH_ORDERS" | "WITHOUT_ORDERS" | "WITH_CAPTURED_PAYMENT" | undefined => {
+  if (!value) return undefined;
+  if (
+    value !== "WITH_ORDERS" &&
+    value !== "WITHOUT_ORDERS" &&
+    value !== "WITH_CAPTURED_PAYMENT"
+  )
+    throw new AdminAccessError("ADMIN_INPUT_INVALID");
+  return value;
+};
+
+const parseRegistrationWindow = (
+  value: string | undefined,
+): "LAST_30_DAYS" | undefined => {
+  if (!value) return undefined;
+  if (value !== "LAST_30_DAYS")
+    throw new AdminAccessError("ADMIN_INPUT_INVALID");
+  return value;
+};
+
+const parseCustomerSort = (value: string | undefined): AdminCustomerSort => {
+  if (!value) return "NEWEST";
+  if (!["NEWEST", "OLDEST", "EMAIL_ASC", "EMAIL_DESC"].includes(value))
+    throw new AdminAccessError("ADMIN_INPUT_INVALID");
+  return value as AdminCustomerSort;
+};
+
+const parseCustomerDate = (
+  value: string | undefined,
+  endOfDay: boolean,
+): Date | undefined => {
+  if (!value) return undefined;
+  if (!/^\d{4}-\d{2}-\d{2}$/u.test(value))
+    throw new AdminAccessError("ADMIN_INPUT_INVALID");
+  const date = new Date(
+    `${value}T${endOfDay ? "23:59:59.999" : "00:00:00.000"}Z`,
+  );
+  if (Number.isNaN(date.getTime()) || date.toISOString().slice(0, 10) !== value)
+    throw new AdminAccessError("ADMIN_INPUT_INVALID");
+  return date;
+};
+
+const isUuid = (value: string): boolean =>
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu.test(
+    value,
+  );
 
 const parseLimit = (value: number | undefined): number => {
   if (value === undefined) return 25;
