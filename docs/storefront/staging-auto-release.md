@@ -68,6 +68,10 @@ holds subsequent attempts for operator review even after a successful
 rollback. Keep the active and previous release checkouts and image tags;
 retire older releases manually after confirming that nothing mounts them.
 
+The service keeps deployment state and credentials private. Only the Git
+operation that creates a checkout of the public repository uses a readable
+file mask, so the non-root Node and WordPress containers can read the code.
+
 Changes to staging Compose, migration, seed or bootstrap code require
 separate review and do not deploy unattended. For a held or interrupted
 release, stop the timer, inspect the reported status, and verify the running

@@ -18,6 +18,7 @@ import {
   runStagingRelease,
   smokeStaging,
   stagingBindings,
+  withPublicCheckoutPermissions,
 } from "../../scripts/staging-release.mjs";
 
 const current = "a".repeat(40);
@@ -192,6 +193,25 @@ function fixture({
 }
 
 describe("staging release promotion", () => {
+  it("uses a readable checkout mask without relaxing the service mask", () => {
+    const mask = vi.spyOn(process, "umask").mockReturnValue(0o077);
+    try {
+      expect(withPublicCheckoutPermissions(() => "checked-out")).toBe(
+        "checked-out",
+      );
+      expect(mask.mock.calls).toEqual([[0o022], [0o077]]);
+      mask.mockClear();
+      expect(() =>
+        withPublicCheckoutPermissions(() => {
+          throw new Error("checkout failure");
+        }),
+      ).toThrow("checkout failure");
+      expect(mask.mock.calls).toEqual([[0o022], [0o077]]);
+    } finally {
+      mask.mockRestore();
+    }
+  });
+
   it("uses only the exact main push run and its successful job attempt", async () => {
     const request = vi
       .fn()

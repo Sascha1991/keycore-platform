@@ -6,6 +6,7 @@ import {
   realpathSync,
   renameSync,
   rmdirSync,
+  statSync,
   writeFileSync,
 } from "node:fs";
 import { isAbsolute, join, relative, resolve } from "node:path";
@@ -503,6 +504,43 @@ export async function smokeStaging({ admin, shop }, retryDelay = 1_000) {
   }
 }
 
+export function withPublicCheckoutPermissions(checkout) {
+  const previous = process.umask(0o022);
+  try {
+    return checkout();
+  } finally {
+    process.umask(previous);
+  }
+}
+
+function assertReadableCheckout(root) {
+  // The host state stays private, but Docker's node and WordPress users read the checked-out code.
+  for (const directory of [
+    ".",
+    "apps",
+    "apps/wordpress",
+    "apps/wordpress/keycore-platform",
+    "infra",
+    "infra/postgres",
+    "scripts",
+  ]) {
+    requireSafety(
+      (statSync(join(root, directory)).mode & 0o005) === 0o005,
+      "STAGING_CODE_CHECKOUT_NOT_READABLE",
+    );
+  }
+  for (const path of [
+    "apps/wordpress/keycore-platform/keycore-platform.php",
+    "infra/postgres/migrate.ts",
+    "scripts/staging-admin-server.ts",
+  ]) {
+    requireSafety(
+      (statSync(join(root, path)).mode & 0o004) === 0o004,
+      "STAGING_CODE_CHECKOUT_NOT_READABLE",
+    );
+  }
+}
+
 function localRuntime(settings) {
   const stateFile = join(settings.stateDir, "active.json");
   const releases = join(settings.stateDir, "releases");
@@ -524,19 +562,23 @@ function localRuntime(settings) {
     makeRelease: (sha) => {
       mkdirSync(releases, { recursive: true, mode: 0o700 });
       const root = join(releases, sha);
-      if (!existsSync(root))
-        git(settings.repositoryRoot, [
-          "worktree",
-          "add",
-          "--detach",
-          root,
-          sha,
-        ]);
+      if (!existsSync(root)) {
+        withPublicCheckoutPermissions(() =>
+          git(settings.repositoryRoot, [
+            "worktree",
+            "add",
+            "--detach",
+            root,
+            sha,
+          ]),
+        );
+      }
       requireSafety(
         git(root, ["rev-parse", "HEAD"]) === sha &&
           !git(root, ["status", "--porcelain"]),
         "RELEASE_CHECKOUT_CHANGED",
       );
+      assertReadableCheckout(root);
       return root;
     },
     makeOverrides: (name, services) => {
