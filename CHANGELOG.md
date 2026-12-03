@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Added an opt-in hosted staging release timer for successful GitHub main
+  checks, with staging-only validation, HTTP smoke checks, app rollback and
+  no automatic migration, reseed or production route.
+
 - Documented the explicitly authorized accompanying storefront-brand cleanup
   from the retired `KeyPlanet` name to `KeyRaNo`. `KeyCore` remains the backend
   and platform name; this scope extension is intentionally included with the

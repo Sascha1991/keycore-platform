@@ -1,0 +1,14 @@
+[Unit]
+Description=KeyCore staging release after GitHub quality gates
+Wants=network-online.target
+After=network-online.target
+ConditionPathExists=/etc/keycore/staging-release.json
+
+[Service]
+Type=oneshot
+User=keycore-staging-deployer
+UMask=0077
+StateDirectory=keycore-staging-release
+NoNewPrivileges=true
+TimeoutStartSec=30min
+ExecStart=/usr/bin/node /usr/local/lib/keycore/staging-release.mjs /etc/keycore/staging-release.json
