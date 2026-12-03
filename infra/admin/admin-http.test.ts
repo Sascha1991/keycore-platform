@@ -1043,6 +1043,279 @@ describe("AdminHttpController", () => {
     expect(response.body).not.toContain("0,00 EUR");
   });
 
+  it("lists contributing report records with signed pagination and omits them from PDF", async () => {
+    const calls: unknown[] = [];
+    const record = (index: number) => ({
+      id: targetOrderId,
+      linkId: targetOrderId,
+      currency: null,
+      date: "2026-08-03T08:30:00.123456Z",
+      values: [`registrierung-${index}@example.test`],
+    });
+    const controller = fixture({
+      reportRecords: async (area, kind, range, after) => {
+        calls.push({ area, kind, range, after });
+        return {
+          columns: [{ label: "E-Mail-Adresse" }],
+          linkArea: "customers",
+          records: after
+            ? [record(26)]
+            : Array.from({ length: 26 }, (_, index) => record(index + 1)),
+        };
+      },
+    });
+    const filters = "period=custom&from=2026-08-03&to=2026-08-04";
+    const path = `/admin/reports?area=customers&${filters}&metric=registrations`;
+    const first = await controller.handle(authenticated("GET", path));
+    expect(first.body).toContain("Neue Kundenkonten im Zeitraum");
+    expect(first.body).toContain("registrierung-1@example.test");
+    expect(first.body).not.toContain("registrierung-26@example.test");
+    const cursor = first.body.match(
+      /&amp;cursor=([A-Za-z0-9._-]+)#report-records/u,
+    )?.[1];
+    expect(cursor).toBeTruthy();
+    const second = await controller.handle(
+      authenticated("GET", `${path}&cursor=${cursor}`),
+    );
+    expect(second.body).toContain("registrierung-26@example.test");
+    expect(second.body).toContain("Erste Seite");
+    expect(second.body).not.toContain("registrierung-1@example.test");
+    await expect(
+      controller.handle(
+        authenticated(
+          "GET",
+          `${path.replace("metric=registrations", "metric=verified")}&cursor=${cursor}`,
+        ),
+      ),
+    ).resolves.toMatchObject({ statusCode: 400 });
+    const pdf = await controller.handle(
+      authenticated(
+        "GET",
+        `/admin/reports/export?area=customers&${filters}&metric=registrations`,
+      ),
+    );
+    expect(pdf.statusCode).toBe(200);
+    expect(pdf.body).not.toContain("@example.test");
+    expect(calls).toHaveLength(2);
+    const orders = await controller.handle(
+      authenticated("GET", `/admin/reports?area=orders&${filters}`),
+    );
+    expect(orders.body).toContain("Bestellungen im Zeitraum");
+    const denied = await fixture({
+      role: "FINANCE",
+      reportRecords: async () => {
+        throw new Error("Forbidden record read");
+      },
+    }).handle(authenticated("GET", path));
+    expect(denied.statusCode).toBe(403);
+  });
+
+  it("drills into topic KPIs without changing the report period or mixing counts and amounts", async () => {
+    const controller = fixture({
+      reportAggregates: async (_range, areas, detail) => {
+        const total = {
+          bucket: "total" as const,
+          label: null,
+          day: null,
+          currency: null,
+          count: 2,
+          amountMinor: "0",
+        };
+        const customers = { ...total, kind: "registrations" };
+        const finance = {
+          ...total,
+          kind: "captures",
+          currency: "EUR",
+          amountMinor: "2101",
+        };
+        if (areas.includes("customers"))
+          return detail
+            ? [
+                customers,
+                { ...customers, bucket: "day", day: "2026-08-03", count: 1 },
+                { ...customers, bucket: "day", day: "2026-08-04", count: 1 },
+                { ...customers, bucket: "group", label: "VERIFIED" },
+                { ...customers, kind: "verified" },
+              ]
+            : [{ ...customers, count: 1 }];
+        if (areas.includes("finance"))
+          return detail
+            ? [finance, { ...finance, bucket: "day", day: "2026-08-03" }]
+            : [];
+        return [];
+      },
+    });
+    const range = "period=custom&from=2026-08-03&to=2026-08-04";
+    const topic = await controller.handle(
+      authenticated("GET", `/admin/reports?area=customers&${range}`),
+    );
+    expect(topic.body).toContain(
+      "area=customers&amp;period=custom&amp;from=2026-08-03&amp;to=2026-08-04&amp;metric=registrations#report-kpi-detail",
+    );
+    const registrations = await controller.handle(
+      authenticated(
+        "GET",
+        `/admin/reports?area=customers&${range}&metric=registrations`,
+      ),
+    );
+    expect(registrations.statusCode).toBe(200);
+    expect(registrations.body).toContain(
+      '#report-kpi-detail" aria-current="true"',
+    );
+    expect(registrations.body).toContain(
+      'id="report-kpi-title">Neue Kundenkonten',
+    );
+    expect(registrations.body).toContain('datetime="2026-08-03"');
+    expect(registrations.body).toContain('datetime="2026-08-04"');
+    expect(registrations.body).toContain("Nach Verifizierungsstatus");
+    expect(registrations.body).toContain('name="metric" value="registrations"');
+    expect(registrations.body).not.toContain("customer@example.test");
+    const empty = await controller.handle(
+      authenticated(
+        "GET",
+        `/admin/reports?area=customers&${range}&metric=ordering-customers`,
+      ),
+    );
+    expect(empty.body).toContain("Keine Tageswerte im Zeitraum");
+    expect(empty.body).not.toContain("Nach Verifizierungsstatus");
+    const average = await controller.handle(
+      authenticated(
+        "GET",
+        `/admin/reports?area=finance&${range}&metric=captures-average`,
+      ),
+    );
+    expect(average.body).toContain('data-label="Wert">10,51 EUR</td>');
+    const invalid = await controller.handle(
+      authenticated(
+        "GET",
+        `/admin/reports?area=customers&${range}&metric=captures-average`,
+      ),
+    );
+    expect(invalid.body).not.toContain('id="report-kpi-detail"');
+  });
+
+  it("applies one date window across the authorized reports and a separate PDF selection", async () => {
+    const audit = new MemoryAudit();
+    const calls: unknown[] = [];
+    const controller = fixture({
+      role: "FINANCE",
+      reportAudit: audit,
+      reportAggregates: async (range, areas, detail) => {
+        calls.push({ range, areas, detail });
+        return areas.includes("finance") && detail
+          ? [
+              {
+                kind: "captures",
+                bucket: "total",
+                currency: "EUR",
+                count: 2,
+                amountMinor: "2101",
+                label: null,
+                day: null,
+              },
+              {
+                kind: "captures",
+                bucket: "total",
+                currency: "USD",
+                count: 1,
+                amountMinor: "400",
+                label: null,
+                day: null,
+              },
+              {
+                kind: "captures",
+                bucket: "day",
+                currency: "EUR",
+                count: 2,
+                amountMinor: "2101",
+                label: null,
+                day: range.from,
+              },
+            ]
+          : [];
+      },
+    });
+    const result = await controller.handle(
+      authenticated(
+        "GET",
+        "/admin/reports?period=custom&from=2026-08-03&to=2026-08-05",
+      ),
+    );
+    expect(result.statusCode).toBe(200);
+    expect(result.body).toContain("21,01 EUR / 4,00 USD");
+    expect(result.body).toContain("21,01 EUR");
+    expect(result.body).not.toContain("area=catalog");
+    expect(calls).toEqual([
+      {
+        range: { from: "2026-08-03", to: "2026-08-05" },
+        areas: ["orders", "promotions", "finance"],
+        detail: true,
+      },
+      {
+        range: { from: "2026-07-31", to: "2026-08-02" },
+        areas: ["orders", "promotions", "finance"],
+        detail: false,
+      },
+    ]);
+    const finance = await controller.handle(
+      authenticated(
+        "GET",
+        "/admin/reports?area=finance&period=custom&from=2026-08-03&to=2026-08-05",
+      ),
+    );
+    expect(finance.body).toContain("10,51 EUR / 4,00 USD");
+    const pdf = await controller.handle(
+      authenticated(
+        "GET",
+        "/admin/reports/export?area=finance&from=2026-07-01&to=2026-07-02&detail=daily",
+      ),
+    );
+    expect(pdf).toMatchObject({
+      statusCode: 200,
+      headers: {
+        "Content-Type": "application/pdf",
+        "Content-Disposition":
+          'attachment; filename="keyrano-bericht-finance-2026-07-01-2026-07-02.pdf"',
+        "Cache-Control": "no-store",
+      },
+    });
+    expect(pdf.body).toMatch(/^%PDF-1\.4\n/u);
+    expect(pdf.body).toContain("2026-07-01: 21,01 EUR");
+    expect(pdf.body).not.toMatch(
+      /customer@example\.test|ciphertext|claim_code|session/iu,
+    );
+    expect(audit.events).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          reasonCode: "ADMIN_REPORTS_EXPORTED",
+          metadata: { action: "ADMIN_REPORTS_EXPORTED", resultCount: 2 },
+        }),
+      ]),
+    );
+    const count = calls.length;
+    for (const [path, statusCode] of [
+      ["/admin/reports?area=fraud", 403],
+      ["/admin/reports/export?area=catalog&from=2026-07-01&to=2026-07-02", 403],
+      ["/admin/reports?area=overview&area=finance", 400],
+      ["/admin/reports?period=custom&from=2026-08-05&to=2026-08-03", 400],
+      ["/admin/reports?period=custom&from=2026-04-01&to=2026-08-03", 400],
+      ["/admin/reports/export?area=finance", 400],
+    ] as const) {
+      await expect(
+        controller.handle(authenticated("GET", path)),
+      ).resolves.toMatchObject({ statusCode });
+    }
+    expect(calls).toHaveLength(count);
+    await expect(
+      fixture({ role: "SUPPORT" }).handle(
+        authenticated(
+          "GET",
+          "/admin/reports/export?from=2026-07-01&to=2026-07-02",
+        ),
+      ),
+    ).resolves.toMatchObject({ statusCode: 403 });
+  });
+
   it("renders real operational read models and keeps finance role-scoped", async () => {
     const controller = fixture();
     const expectations = [
@@ -1084,9 +1357,14 @@ describe("AdminHttpController", () => {
     const report = await controller.handle(
       authenticated("GET", "/admin/reports"),
     );
-    expect(report.body).toContain("Erfasstes Zahlungsvolumen (EUR)");
-    expect(report.body).toContain("Teilweise erstattete Bestellungen (EUR)");
-    expect(report.body).toContain("Gesamtsicht ohne Datumsfilter");
+    expect(report.statusCode).toBe(200);
+    expect(report.body.match(/class="metric-card"/gu)).toHaveLength(8);
+    expect(report.body).toContain("Erfasstes Zahlungsvolumen");
+    expect(report.body).toContain("Neonpfad: Berlin");
+    expect(report.body).toContain("Bestellungen nach Status");
+    expect(report.body).toContain("Zeitverlauf");
+    expect(report.body).not.toContain("customer-a@example.test");
+    expect(report.body).toContain("Vorzeitraum");
     expect(report.body).not.toContain("finance-workspace");
     const dashboard = await controller.handle(authenticated("GET", "/admin/"));
     expect(dashboard.body).toContain("Erfasstes Zahlungsvolumen");
@@ -2194,6 +2472,9 @@ const fixture = (
     readonly noFraudHistory?: boolean;
     readonly financeRows?: readonly AdminFinanceCurrencySummary[];
     readonly financeActivity?: AdminFinanceActivity;
+    readonly reportAggregates?: AdminOperationsRepository["reportAggregates"];
+    readonly reportRecords?: AdminOperationsRepository["reportRecords"];
+    readonly reportAudit?: MemoryAudit;
     readonly fraudOrderMissing?: boolean;
     readonly fraudDecisions?: StagingFraudDecisionPort;
     readonly fraudHistory?: boolean;
@@ -2212,7 +2493,7 @@ const fixture = (
       "COMPLETED" | "INVALID_OR_EXPIRED" | "PASSWORD_INVALID";
   } = {},
 ): AdminHttpController => {
-  const audit = new MemoryAudit();
+  const audit = options.reportAudit ?? new MemoryAudit();
   const fraudReview = {
     openedAt: new Date("2026-09-02T09:00:00.000Z"),
     orderId: targetOrderId,
@@ -2416,6 +2697,8 @@ const fixture = (
     setStatus: async () => "UPDATED",
   };
   const operations: AdminOperationsRepository = {
+    reportRecords:
+      options.reportRecords ?? (async () => ({ columns: [], records: [] })),
     financeSummary: async () =>
       options.financeRows ?? [
         {
@@ -2427,6 +2710,57 @@ const fixture = (
           refundedOrders: 0,
         },
       ],
+    reportAggregates:
+      options.reportAggregates ??
+      (async (range, areas, detail) =>
+        detail
+          ? [
+              ...(areas.includes("orders")
+                ? [
+                    {
+                      kind: "orders",
+                      bucket: "total" as const,
+                      label: null,
+                      day: null,
+                      currency: null,
+                      count: 2,
+                      amountMinor: "0",
+                    },
+                    {
+                      kind: "orders",
+                      bucket: "day" as const,
+                      label: null,
+                      day: range.from,
+                      currency: null,
+                      count: 2,
+                      amountMinor: "0",
+                    },
+                    {
+                      kind: "orders",
+                      bucket: "group" as const,
+                      label: "COMPLETED",
+                      day: null,
+                      currency: null,
+                      count: 2,
+                      amountMinor: "0",
+                    },
+                  ]
+                : []),
+              ...(areas.includes("catalog")
+                ? [
+                    {
+                      kind: "product-units",
+                      bucket: "group" as const,
+                      label: "Neonpfad: Berlin",
+                      day: null,
+                      currency: null,
+                      count: 1,
+                      amountMinor: "0",
+                    },
+                  ]
+                : []),
+            ]
+          : []),
     listCustomers: async () => ({
       items: [
         {

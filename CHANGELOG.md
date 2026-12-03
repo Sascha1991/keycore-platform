@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Expanded Admin `Berichte & Statistiken` with eight permission-scoped topics,
+  shared Berlin calendar filters, daily trends, previous-period KPI comparisons
+  and independently filtered, audited PDF exports without customer identifiers.
+
 - Rebuilt the Admin `Produkte / Katalog` workspace around canonical Product,
   active supplier-offer and Storefront publication authority, with global KPI
   views, server-side search and filters, signed-cursor sorting, responsive

@@ -13,6 +13,14 @@ import {
   type AdminFinanceDateRange,
   type AdminFinancePeriodSelection,
 } from "./admin-finance.js";
+import {
+  adminReportAreas,
+  resolveAdminReportSelection,
+  type AdminReportAggregate,
+  type AdminReportArea,
+  type AdminReportRecords,
+  type AdminReportsWorkspace,
+} from "./admin-reports.js";
 import type {
   ChangeOperationsControlResult,
   OperationsCapability,
@@ -474,6 +482,17 @@ export interface AdminOperationsRepository {
   ): Promise<readonly AdminFraudReviewHistoryEntry[]>;
   listOperationsControls(): Promise<readonly AdminOperationsControlSummary[]>;
   financeSummary(): Promise<readonly AdminFinanceCurrencySummary[]>;
+  reportAggregates(
+    range: AdminFinanceDateRange,
+    areas: readonly AdminReportArea[],
+    detail: boolean,
+  ): Promise<readonly AdminReportAggregate[]>;
+  reportRecords(
+    area: AdminReportArea,
+    kind: string,
+    range: AdminFinanceDateRange,
+    after?: AdminReadCursor,
+  ): Promise<AdminReportRecords>;
   financeActivity(range: AdminFinanceDateRange): Promise<AdminFinanceActivity>;
 }
 
@@ -1041,16 +1060,81 @@ export class AdminOperationsService {
   public async reports(
     principal: AdminPrincipal,
     correlationId: CorrelationId,
-  ) {
+    query: URLSearchParams,
+    exportPdf = false,
+  ): Promise<AdminReportsWorkspace> {
     this.require(principal, "REPORT_VIEW");
-    const result = await this.repository.financeSummary();
+    const selection = resolveAdminReportSelection(
+      principal,
+      query,
+      this.now(),
+      exportPdf,
+    );
+    const { range, areas, previous } = selection;
+    const [current, comparison] = await Promise.all([
+      this.repository.reportAggregates(range, areas, true),
+      previous ? this.repository.reportAggregates(previous, areas, false) : [],
+    ]);
     await this.auditRead(
       principal,
       correlationId,
-      "ADMIN_REPORTS_VIEWED",
-      result.length,
+      exportPdf ? "ADMIN_REPORTS_EXPORTED" : "ADMIN_REPORTS_VIEWED",
+      current.filter((row) => row.bucket === "total").length,
     );
-    return result;
+    return { ...selection, current, comparison };
+  }
+
+  public async reportRecords(
+    principal: AdminPrincipal,
+    correlationId: CorrelationId,
+    selection: AdminReportsWorkspace,
+    kind: string,
+    cursor?: string,
+  ): Promise<AdminReportRecords> {
+    this.require(principal, "REPORT_VIEW");
+    const area = selection.area;
+    if (area === "overview") throw new AdminAccessError("ADMIN_INPUT_INVALID");
+    this.require(principal, adminReportAreas[area]);
+    const fingerprint = createHash("sha256")
+      .update(
+        JSON.stringify({
+          section: "report-records",
+          area,
+          kind,
+          ...selection.range,
+        }),
+      )
+      .digest("hex");
+    const after = cursor
+      ? decodeCursor(cursor, fingerprint, this.cursorSecret)
+      : undefined;
+    const result = await this.repository.reportRecords(
+      area,
+      kind,
+      selection.range,
+      after,
+    );
+    const records = result.records.slice(0, 25);
+    const last = records.at(-1);
+    await this.auditRead(
+      principal,
+      correlationId,
+      "ADMIN_REPORT_RECORDS_VIEWED",
+      records.length,
+    );
+    return {
+      ...result,
+      records,
+      ...(last && result.records.length > records.length
+        ? {
+            nextCursorValue: encodeCursor(
+              { id: last.id, sortValue: last.date },
+              fingerprint,
+              this.cursorSecret,
+            ),
+          }
+        : {}),
+    };
   }
 
   public async notifications(

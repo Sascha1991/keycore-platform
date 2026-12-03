@@ -426,6 +426,35 @@ The workspace does not infer a payment method from the provider, present a
 quoted supplier acquisition amount as settled expense, or claim tax, margin,
 invoice, or accounting completeness.
 
+## Category 10: Reports and statistics
+
+The Reports workspace is separate from Finance. Its overview and eight topic
+views share a Berlin calendar range (default: last 30 days; custom: at most
+92 inclusive days) and use the immediately preceding equally long period
+for KPI comparisons. Topic views cover orders and fulfillment, customers,
+catalog, suppliers, promotions, support, fraud and finance. Daily series
+and breakdowns use the same range; ranked groups are capped at 12 per currency.
+Topic KPI cards open a focused detail with days that contributed to the
+selected value, its prior-period comparison, and related breakdowns where
+available. They also list the contributing records in pages of 25, using the
+same source, date basis and predicate as the metric. The Orders topic lists all
+matching orders even before selecting a KPI. Individual records require the
+topic's permission and are not included in PDF exports. Customer names are not
+stored in the KeyCore customer model; the list uses the stored email, current
+verification state and order count within the selected period.
+
+Each measure names its time basis: event timestamp for recorded payments,
+successful deliveries, decisions and redemptions; creation or start dates
+for cohorts whose current status is shown. Captures match the Finance event
+ledger, not order creation. Currency amounts are never combined. The reports
+do not estimate net revenue, margin, conversion, or missing refund amounts.
+
+The independently filtered PDF can cover one topic or all authorized topics,
+with optional daily activity values. The view and export require `REPORT_VIEW`
+and the permission for each included topic. PDFs are non-cacheable attachments;
+exports are audited without including report contents. No provider calls,
+database migration or Human-UAT status changes are part of this work.
+
 ## Deployment classification
 
 Migration `037_admin_employee_numbers` reserves employee ID `1001` for the

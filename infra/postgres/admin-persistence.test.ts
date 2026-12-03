@@ -3,10 +3,13 @@ import { randomUUID } from "node:crypto";
 import { describe, expect, it } from "vitest";
 
 import {
+  adminReportAreas,
   correlationId,
   hashAdminSession,
   orderId,
+  type AdminReportArea,
 } from "../../packages/platform/src/contracts.js";
+import { buildReportView } from "../admin/admin-report-model.js";
 import {
   PostgresAdminOrderReadRepository,
   PostgresAdminSessionRepository,
@@ -641,6 +644,38 @@ describePostgres("secure admin PostgreSQL persistence", () => {
       await expect(repository.financeSummary()).resolves.toMatchObject([
         { capturedAmountMinor: "3198", capturedOrders: 2, currency: "EUR" },
       ]);
+      await expect(
+        repository.reportAggregates(
+          { from: "2026-09-02", to: "2026-09-02" },
+          [
+            "orders",
+            "customers",
+            "catalog",
+            "suppliers",
+            "promotions",
+            "support",
+            "fraud",
+            "finance",
+          ],
+          true,
+        ),
+      ).resolves.toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            kind: "orders",
+            bucket: "group",
+            label: "FULFILLMENT_PENDING",
+            count: 2,
+          }),
+          expect.objectContaining({ kind: "guest", bucket: "total", count: 1 }),
+          expect.objectContaining({
+            kind: "support",
+            bucket: "group",
+            label: "OPEN",
+            count: 1,
+          }),
+        ]),
+      );
       const controls = await repository.listOperationsControls();
       expect(controls).toEqual(
         expect.arrayContaining([
@@ -924,6 +959,127 @@ describePostgres("secure admin PostgreSQL persistence", () => {
         ),
       ).resolves.toMatchObject({ rows: [{ count: "2" }] });
       await database.query(migration.upSql);
+    } finally {
+      await database.cleanup();
+    }
+  }, 30_000);
+
+  it("filters reporting across a Berlin DST boundary and agrees with the finance event ledger", async () => {
+    const database = await initDatabase();
+    try {
+      const product = await insertProduct(database);
+      const order = await insertOrder(database, product, null, {
+        checkoutEmail: "reporting-fixture@example.test",
+        createdAt: new Date("2026-03-28T22:59:59Z"),
+        paymentStatus: "REFUNDED",
+      });
+      const inside = new Date("2026-03-28T23:00:00Z");
+      await database.query(
+        `INSERT INTO order_transition_history(id, order_id, from_status, to_status, from_payment_status, to_payment_status, reason_code, correlation_id, actor_type, occurred_at)
+         VALUES
+          (gen_random_uuid(), $1, 'PAYMENT_PENDING', 'PAYMENT_CAPTURED', 'PENDING', 'CAPTURED', 'TEST', 'report-test', 'SYSTEM', $2),
+          (gen_random_uuid(), $1, 'PAYMENT_PENDING', 'PAYMENT_CAPTURED', 'PENDING', 'CAPTURED', 'TEST', 'report-test', 'SYSTEM', $2::timestamptz + interval '1 hour'),
+          (gen_random_uuid(), $1, 'PAYMENT_CAPTURED', 'REFUNDED', 'CAPTURED', 'REFUNDED', 'TEST', 'report-test', 'SYSTEM', '2026-03-29T22:00:00Z')`,
+        [order, inside],
+      );
+      const repository = new PostgresAdminOperationsRepository(database);
+      const range = { from: "2026-03-29", to: "2026-03-29" };
+      const reports = await repository.reportAggregates(
+        range,
+        ["orders", "catalog", "finance"],
+        true,
+      );
+      const finance = await repository.financeActivity(range);
+      expect(finance.daily).toHaveLength(1);
+      expect(reports).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            kind: "captures",
+            bucket: "day",
+            day: "2026-03-29",
+            count: finance.daily[0]?.capturedOrders,
+            amountMinor: finance.daily[0]?.capturedAmountMinor,
+            currency: "EUR",
+          }),
+          expect.objectContaining({
+            kind: "product-units",
+            bucket: "group",
+            label: "Admin Persistence Product",
+            count: 1,
+          }),
+        ]),
+      );
+      expect(reports.filter((row) => row.bucket === "total")).toHaveLength(3);
+      expect(
+        reports.some((row) => ["orders", "refunds"].includes(row.kind)),
+      ).toBe(false);
+      expect(
+        await repository.reportAggregates(range, ["customers"], true),
+      ).toEqual([]);
+      expect(
+        (await repository.reportAggregates(range, ["finance"], false)).every(
+          (row) => row.bucket === "total",
+        ),
+      ).toBe(true);
+      const areas = Object.keys(adminReportAreas) as AdminReportArea[];
+      const view = buildReportView(
+        {
+          area: "overview",
+          availableAreas: areas,
+          areas,
+          period: "custom",
+          range,
+          previous: null,
+          includeDaily: false,
+          current: reports,
+          comparison: [],
+        },
+        { money: String, count: String, label: String },
+      );
+      for (const section of view) {
+        for (const kind of new Set(section.cards.map((card) => card.kind))) {
+          expect(
+            (await repository.reportRecords(section.area, kind, range)).columns
+              .length,
+            `${section.area}/${kind}`,
+          ).toBeGreaterThan(0);
+        }
+      }
+      const payments = await repository.reportRecords(
+        "finance",
+        "captures",
+        range,
+      );
+      expect(payments.records).toEqual([
+        expect.objectContaining({
+          id: order,
+          date: "2026-03-28T23:00:00.000000Z",
+          currency: "EUR",
+          values: [expect.any(String), "CAPTURED", "2199"],
+        }),
+      ]);
+      expect(
+        (
+          await repository.reportRecords("finance", "captures", range, {
+            id: order,
+            sortValue: payments.records[0]?.date ?? "",
+          })
+        ).records,
+      ).toEqual([]);
+      expect(
+        (await repository.reportRecords("orders", "orders", range)).records,
+      ).toEqual([]);
+      const older = await repository.reportRecords("orders", "orders", {
+        from: "2026-03-28",
+        to: "2026-03-28",
+      });
+      expect(older.records[0]?.values).toContain(
+        "reporting-fixture@example.test",
+      );
+      expect(
+        (await repository.reportRecords("customers", "captures", range))
+          .records,
+      ).toEqual([]);
     } finally {
       await database.cleanup();
     }

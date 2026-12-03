@@ -452,6 +452,12 @@ class MemoryRepository implements AdminOperationsRepository {
   public async financeActivity() {
     return { daily: [], recent: [] };
   }
+  public async reportAggregates() {
+    return [];
+  }
+  public async reportRecords() {
+    return { columns: [], records: [] };
+  }
 }
 
 class MemoryAudit implements AuditEventPort {

@@ -18,12 +18,19 @@ import type {
   AdminProductRepositoryListInput,
   AdminProductSort,
   AdminRepositoryListInput,
+  AdminReportArea,
+  AdminReadCursor,
   AdminSupplierDetail,
   AdminSupplierRepositoryListInput,
   AdminSupplierSort,
   AdminSupportCaseSummary,
 } from "../../packages/platform/src/contracts.js";
 import { adminCapturedPaymentVolumeStates } from "../../packages/platform/src/contracts.js";
+import {
+  firstPaymentTransition,
+  loadAdminReportAggregates,
+  loadAdminReportRecords,
+} from "./admin-report-queries.js";
 import type { Queryable } from "./client.js";
 
 interface FraudReviewRow {
@@ -1134,14 +1141,7 @@ export class PostgresAdminOperationsRepository implements AdminOperationsReposit
         WHERE h.occurred_at >= ($1::date::timestamp AT TIME ZONE 'Europe/Berlin')
           AND h.occurred_at < (($2::date + 1)::timestamp AT TIME ZONE 'Europe/Berlin')
           AND h.to_payment_status = ANY($3::text[])
-          AND h.from_payment_status IS DISTINCT FROM h.to_payment_status
-          AND NOT EXISTS (
-            SELECT 1 FROM order_transition_history prior
-            WHERE prior.order_id = h.order_id
-              AND prior.to_payment_status = h.to_payment_status
-              AND prior.from_payment_status IS DISTINCT FROM prior.to_payment_status
-              AND (prior.occurred_at, prior.id) < (h.occurred_at, h.id)
-          )
+          AND ${firstPaymentTransition}
       ), daily AS (
         SELECT to_char(event_day, 'YYYY-MM-DD') AS date, currency,
           coalesce(sum(amount_minor) FILTER (WHERE kind = 'CAPTURED'), 0)::text AS "capturedAmountMinor",
@@ -1171,6 +1171,23 @@ export class PostgresAdminOperationsRepository implements AdminOperationsReposit
         occurredAt: new Date(event.occurredAt),
       })),
     };
+  }
+
+  public reportAggregates(
+    range: AdminFinanceDateRange,
+    areas: readonly AdminReportArea[],
+    detail: boolean,
+  ) {
+    return loadAdminReportAggregates(this.database, range, areas, detail);
+  }
+
+  public reportRecords(
+    area: AdminReportArea,
+    kind: string,
+    range: AdminFinanceDateRange,
+    after?: AdminReadCursor,
+  ) {
+    return loadAdminReportRecords(this.database, area, kind, range, after);
   }
 }
 

@@ -33,6 +33,9 @@ import type {
   AdminFinanceDailySummary,
   AdminFinanceDateRange,
   AdminFinanceWorkspace,
+  AdminReportArea,
+  AdminReportRecords,
+  AdminReportsWorkspace,
   AdminOperationsListResult,
   AdminCustomerListResult,
   AdminProductDetail,
@@ -56,6 +59,7 @@ import {
   AdminSupplierConflictError,
   adminCapabilities,
   adminFinanceDays,
+  adminReportAreas,
   adminProductLifecycleValues,
   adminProductPlatformValues,
   adminRoles,
@@ -90,6 +94,13 @@ import {
   adminStatusLabel,
   formatAdminAuditSafeDetails,
 } from "./admin-presentation.js";
+import {
+  buildReportView,
+  reportAreaLabels,
+  reportGroupsForMetric,
+  type ReportView,
+} from "./admin-report-model.js";
+import { renderAdminReportPdf } from "./admin-report-pdf.js";
 
 export interface AdminHttpRequest {
   readonly method: string;
@@ -240,7 +251,9 @@ export class AdminHttpController {
       if (request.method === "GET" && request.path === "/admin/finance/export")
         return await this.financeExport(principal, request.query);
       if (request.method === "GET" && request.path === "/admin/reports")
-        return await this.reports(principal);
+        return await this.reports(principal, request.query);
+      if (request.method === "GET" && request.path === "/admin/reports/export")
+        return await this.reports(principal, request.query, true);
       if (request.method === "GET" && request.path === "/admin/settings")
         return await this.settings(principal);
       if (request.method === "GET" && request.path === "/admin/notifications")
@@ -1810,12 +1823,67 @@ export class AdminHttpController {
     };
   }
 
-  private async reports(principal: AdminPrincipal): Promise<AdminHttpResponse> {
-    const result = await this.requireOperations().reports(
+  private async reports(
+    principal: AdminPrincipal,
+    query: URLSearchParams,
+    exportPdf = false,
+  ): Promise<AdminHttpResponse> {
+    const operations = this.requireOperations();
+    const correlationId = newAdminCorrelationId();
+    const result = await operations.reports(
       principal,
-      newAdminCorrelationId(),
+      correlationId,
+      query,
+      exportPdf,
     );
-    return this.render(200, financeContent(result, true), principal);
+    const view = buildReportView(
+      result,
+      {
+        count: formatCount,
+        money: formatMinor,
+        label: operationalLabel,
+      },
+      exportPdf ? null : query.get("metric"),
+    );
+    if (exportPdf) {
+      return {
+        statusCode: 200,
+        headers: {
+          "Content-Type": "application/pdf",
+          "Content-Disposition": `attachment; filename="keyrano-bericht-${result.area}-${result.range.from}-${result.range.to}.pdf"`,
+          "X-Content-Type-Options": "nosniff",
+          "Cache-Control": "no-store",
+        },
+        body: renderAdminReportPdf(
+          view,
+          financeRangeLabel(result.range),
+          result.previous ? financeRangeLabel(result.previous) : null,
+          result.includeDaily,
+        ),
+      };
+    }
+    rejectDuplicateParameters(query, ["metric", "cursor"]);
+    const selected = view.find(
+      (section) => section.area === result.area,
+    )?.drilldown;
+    const kind =
+      selected?.card.kind ?? (result.area === "orders" ? "orders" : undefined);
+    const cursor = optional(query, "cursor");
+    if (cursor && !kind) throw new AdminAccessError("ADMIN_INPUT_INVALID");
+    const records = kind
+      ? await operations.reportRecords(
+          principal,
+          correlationId,
+          result,
+          kind,
+          cursor,
+        )
+      : null;
+    return this.render(
+      200,
+      reportsContent(result, view, records, principal, Boolean(cursor)),
+      principal,
+    );
   }
 
   private async settings(
@@ -2191,7 +2259,7 @@ const page = (
   additionalHeaders: Readonly<Record<string, string>> = {},
   csrfSecret?: string,
 ): AdminHttpResponse => ({
-  body: `<!doctype html><html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>KeyRaNo Admin</title><link rel="stylesheet" href="/admin/assets/admin.css?v=1.1.19"></head><body>${principal ? shell(content, principal, requiredSecret(csrfSecret)) : `<main class="standalone">${content}</main>`}</body></html>`,
+  body: `<!doctype html><html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>KeyRaNo Admin</title><link rel="stylesheet" href="/admin/assets/admin.css?v=1.1.24"></head><body>${principal ? shell(content, principal, requiredSecret(csrfSecret)) : `<main class="standalone">${content}</main>`}</body></html>`,
   headers: securityHeaders(additionalHeaders),
   statusCode,
 });
@@ -4146,32 +4214,247 @@ const financeCsv = (daily: readonly AdminFinanceDailySummary[]): string => {
   return `\uFEFF${lines.map((line) => line.map(csvCell).join(";")).join("\r\n")}\r\n`;
 };
 
-const financeContent = (
-  rows: readonly AdminFinanceCurrencySummary[],
-  report: boolean,
+const reportIcons = {
+  orders: "cart",
+  customers: "users",
+  catalog: "package",
+  suppliers: "truck",
+  promotions: "tag",
+  support: "headset",
+  fraud: "shield",
+  finance: "euro",
+} as const satisfies Record<AdminReportArea, AdminIconName>;
+
+const reportsUrl = (
+  workspace: AdminReportsWorkspace,
+  area: AdminReportsWorkspace["area"],
+  metricId?: string,
+  cursor?: string,
+) => {
+  const query = new URLSearchParams({
+    area,
+    period: "custom",
+    ...workspace.range,
+  });
+  if (metricId) query.set("metric", metricId);
+  if (cursor) query.set("cursor", cursor);
+  return `/admin/reports?${query}${cursor ? "#report-records" : metricId ? "#report-kpi-detail" : ""}`;
+};
+
+const reportsContent = (
+  workspace: AdminReportsWorkspace,
+  view: ReportView,
+  records: AdminReportRecords | null,
+  principal: AdminPrincipal,
+  paged: boolean,
 ): string => {
-  const cards = rows
-    .flatMap((row) => [
-      metric(
-        `Erfasstes Zahlungsvolumen (${row.currency})`,
-        formatMinor(row.capturedAmountMinor, row.currency),
-      ),
-      metric(`Erfasste Zahlungen (${row.currency})`, row.capturedOrders),
-      metric(
-        `Vollständig erstattetes Volumen (${row.currency})`,
-        formatMinor(row.refundedAmountMinor, row.currency),
-      ),
-      metric(
-        `Vollständig erstattete Bestellungen (${row.currency})`,
-        row.refundedOrders,
-      ),
-      metric(
-        `Teilweise erstattete Bestellungen (${row.currency})`,
-        row.partiallyRefundedOrders,
-      ),
-    ])
+  const { area, availableAreas, previous, range, period } = workspace;
+  const overview = area === "overview";
+  const areas = ["overview", ...availableAreas] as const;
+  const periodLabel = financeRangeLabel(range);
+  const previousLabel = previous ? financeRangeLabel(previous) : null;
+  const section = overview ? undefined : view[0];
+  const selected = section?.drilldown ?? null;
+  const selectionInput = selected
+    ? `<input type="hidden" name="metric" value="${escapeHtml(selected.card.id)}">`
+    : "";
+  const dateInputs = `<label>Von<input type="date" name="from" min="2000-01-01" value="${range.from}" required></label><label>Bis<input type="date" name="to" min="2000-01-01" value="${range.to}" required></label>`;
+  const presets = [
+    ["today", "Heute"],
+    ["last7", "7 Tage"],
+    ["last30", "30 Tage"],
+    ["month", "Dieser Monat"],
+    ["previous-month", "Vormonat"],
+  ] as const;
+  const links = areas
+    .map(
+      (name) =>
+        `<a href="${escapeHtml(reportsUrl(workspace, name))}"${name === area ? ' aria-current="page"' : ""}>${escapeHtml(reportAreaLabels[name])}</a>`,
+    )
     .join("");
-  return `${pageActionBar(report ? "Berichte & Statistiken" : "Finanzen", report ? "Autoritative Kennzahlen mit klar ausgewiesener Datengrundlage." : "Erfasste Zahlungs- und Erstattungszustände ohne buchhalterische Überdehnung.", '<span class="button-disabled" aria-disabled="true" title="Ein sicherer zeitgebundener Export ist noch nicht angebunden">Export</span>')}${rows.length === 0 ? emptyState("Keine Finanzdaten verfügbar", "Es wurden noch keine auswertbaren Bestellungen erfasst.") : `<section class="metric-grid">${cards}</section>`}<div class="workspace-grid"><section class="content-section chart-panel"><div class="section-heading"><h2>${report ? "Entwicklung" : "Zahlungsverlauf"}</h2><span>Gesamtsicht</span></div>${honestChartState("Historische Tages- und Vergleichsreihen sind im aktuellen autoritativen Modell nicht verfügbar.")}</section><aside class="workspace-stack"><section class="content-section"><div class="section-heading"><h2>${report ? "Datengrundlage" : "Einordnung"}</h2></div><p>Gesamtsicht ohne Datumsfilter. Das erfasste Zahlungsvolumen umfasst jede Bestellung, deren Zahlung erfasst wurde, einschließlich später vollständig oder teilweise erstatteter Zahlungen. Vollständig erstattete Bestellwerte werden separat ausgewiesen.</p></section><section class="content-section"><div class="section-heading"><h2>Nicht dargestellt</h2></div><p>Autoritative Teil-Erstattungsbeträge liegen im Bestellmodell derzeit nicht vor und werden deshalb nicht abgezogen. Marge, Steuern und Buchhaltungsfreigaben liegen ebenfalls nicht vor und werden nicht berechnet oder geschätzt.</p></section></aside></div>`;
+  const exportForm = view.length
+    ? `<details class="reports-export"><summary class="button-quiet icon-button-text">${icon("file")} PDF exportieren</summary><form action="/admin/reports/export" method="get" class="reports-date-form"><input type="hidden" name="period" value="custom"><label>Bericht<select name="area">${areas.map((name) => `<option value="${name}"${name === area ? " selected" : ""}>${escapeHtml(name === "overview" ? "Alle verfügbaren Bereiche" : reportAreaLabels[name])}</option>`).join("")}</select></label>${dateInputs}<label class="reports-check"><input type="checkbox" name="detail" value="daily"> Tageswerte einschließen</label><button type="submit">${icon("file")} PDF herunterladen</button></form></details>`
+    : "";
+  const presetLinks = presets
+    .map(([key, label]) => {
+      const query = new URLSearchParams({ area, period: key });
+      if (selected) query.set("metric", selected.card.id);
+      return `<a href="/admin/reports?${escapeHtml(query.toString())}${selected ? "#report-kpi-detail" : ""}"${period === key ? ' aria-current="page"' : ""}>${label}</a>`;
+    })
+    .join("");
+  const filters = `<section class="reports-filters" aria-label="Berichtszeitraum"><div class="reports-filter-line"><nav class="section-tabs reports-presets" aria-label="Zeitraum-Schnellauswahl">${presetLinks}</nav><form action="/admin/reports${selected ? "#report-kpi-detail" : ""}" method="get" class="reports-date-form"><input type="hidden" name="area" value="${area}"><input type="hidden" name="period" value="custom">${selectionInput}${dateInputs}<button type="submit">${icon("filter")} Anwenden</button></form></div><p class="reports-context"><strong>${escapeHtml(periodLabel)}</strong> · Berliner Zeit${previousLabel ? ` · Vorzeitraum: ${escapeHtml(previousLabel)}` : ""}</p>${exportForm}</section>`;
+  const allCards = view.flatMap((section) =>
+    (overview ? section.cards.slice(0, 1) : section.cards).map((card) =>
+      metric(card.label, card.current, {
+        iconName: reportIcons[section.area],
+        ...(card.previous === null
+          ? {}
+          : { detail: `Vorzeitraum: ${card.previous}` }),
+        href: reportsUrl(
+          workspace,
+          section.area,
+          overview ? undefined : card.id,
+        ),
+        selected: selected?.card.id === card.id,
+      }),
+    ),
+  );
+  const groups = view.flatMap((section) =>
+    overview
+      ? section.area === "orders"
+        ? section.groups.slice(0, 1)
+        : section.area === "catalog"
+          ? section.groups.slice(0, 2)
+          : []
+      : section.groups,
+  );
+  const trends = view.flatMap((section) =>
+    overview
+      ? section.area === "orders"
+        ? section.trends
+        : section.area === "finance"
+          ? section.trends.filter((trend) =>
+              trend.label.startsWith("Erfasstes Zahlungsvolumen"),
+            )
+          : []
+      : section.trends,
+  );
+  const trendPanel = trends.length
+    ? `<section class="content-section reports-time"><div class="section-heading"><h2>Zeitverlauf</h2><span>Tageswerte · Berliner Zeit</span></div><div class="reports-trends">${trends.map(reportTrend).join("")}</div></section>`
+    : "";
+  const details = view.length
+    ? `<details class="reports-basis"${overview ? "" : " open"}><summary>Datengrundlage</summary><dl>${view.map((section) => `<dt>${escapeHtml(reportAreaLabels[section.area])}</dt><dd>${escapeHtml(section.basis)}</dd>`).join("")}</dl></details>`
+    : "";
+  const recordPanel = records
+    ? reportRecordTable(records, principal, workspace, selected?.card.id, paged)
+    : "";
+  const content =
+    selected && section
+      ? `${reportMetricDetail(selected, periodLabel, previousLabel, reportsUrl(workspace, area))}${recordPanel}<div class="reports-overview">${reportGroupsForMetric(section, selected.card.kind).map(reportBreakdown).join("")}</div>`
+      : `${recordPanel}${trendPanel}<div class="reports-overview">${groups.map(reportBreakdown).join("")}</div>`;
+  return `${pageActionBar("Berichte & Statistiken", overview ? "Kennzahlen entlang des Bestell- und Betriebsprozesses" : reportAreaLabels[area])}<nav class="section-tabs reports-tabs" aria-label="Berichtsbereiche">${links}</nav>${filters}${allCards.length ? `<section id="report-kpis" class="metric-grid reports-metrics" aria-label="Berichtskennzahlen">${allCards.join("")}</section>${content}${details}` : emptyState("Keine freigegebenen Berichtsbereiche", "Für dieses Konto liegen keine Bereichsberechtigungen vor.")}`;
+};
+
+const reportRecordRoutes: Record<AdminReportArea, string> = {
+  orders: "/admin/orders",
+  customers: "/admin/customers",
+  catalog: "/admin/catalog",
+  suppliers: "/admin/suppliers",
+  promotions: "/admin/discounts",
+  support: "/admin/support",
+  fraud: "/admin/fraud",
+  finance: "/admin/finance",
+};
+
+const reportRecordTable = (
+  result: AdminReportRecords,
+  principal: AdminPrincipal,
+  workspace: AdminReportsWorkspace,
+  metricId: string | undefined,
+  paged: boolean,
+): string => {
+  const base =
+    result.linkArea &&
+    hasAdminCapability(principal, adminReportAreas[result.linkArea])
+      ? reportRecordRoutes[result.linkArea]
+      : null;
+  const firstUrl = reportsUrl(workspace, workspace.area, metricId).split(
+    "#",
+  )[0];
+  const pagination =
+    paged || result.nextCursorValue
+      ? `<nav class="pagination" aria-label="Berichtsdatensätze blättern">${paged ? `<a class="button-quiet" href="${escapeHtml(`${firstUrl}#report-records`)}">Erste Seite</a>` : ""}${result.nextCursorValue ? `<a class="button-quiet" href="${escapeHtml(reportsUrl(workspace, workspace.area, metricId, result.nextCursorValue))}">Nächste Seite ${icon("arrow")}</a>` : ""}</nav>`
+      : "";
+  const columns = result.columns
+    .map(({ label }) => `<th scope="col">${escapeHtml(label)}</th>`)
+    .join("");
+  const rows = result.records
+    .map((row) => {
+      const cells = result.columns
+        .map(({ label, format }, index) => {
+          const raw = row.values[index] ?? null;
+          const value =
+            raw === null
+              ? "Nicht verfügbar"
+              : format === "money" && row.currency
+                ? formatMinor(raw, row.currency)
+                : format === "status"
+                  ? operationalLabel(raw)
+                  : raw;
+          const content =
+            index === 0 && base && row.linkId
+              ? `<a href="${base}/${encodeURIComponent(row.linkId)}">${escapeHtml(value)}</a>`
+              : escapeHtml(value);
+          return `<td data-label="${escapeHtml(label)}">${content}</td>`;
+        })
+        .join("");
+      return `<tr>${cells}<td data-label="Zeitpunkt"><time datetime="${escapeHtml(row.date)}">${escapeHtml(formatDate(new Date(row.date)))}</time></td></tr>`;
+    })
+    .join("");
+  const title =
+    workspace.area === "orders" && (!metricId || metricId === "orders")
+      ? "Bestellungen im Zeitraum"
+      : workspace.area === "customers" && metricId === "registrations"
+        ? "Neue Kundenkonten im Zeitraum"
+        : "Zugehörige Datensätze";
+  return `<section class="content-section reports-records" id="report-records" aria-labelledby="report-records-title"><div class="section-heading"><h2 id="report-records-title">${title}</h2><span>${formatCount(result.records.length)} auf dieser Seite</span></div>${rows ? `<div class="table-wrap"><table class="operations-table"><thead><tr>${columns}<th scope="col">Zeitpunkt</th></tr></thead><tbody>${rows}</tbody></table></div>` : emptyState("Keine passenden Datensätze", "Für diese Auswahl sind keine Einträge vorhanden.")}${pagination}</section>`;
+};
+
+const reportMetricDetail = (
+  detail: NonNullable<ReportView[number]["drilldown"]>,
+  periodLabel: string,
+  previousLabel: string | null,
+  returnUrl: string,
+): string => {
+  const { card, rows } = detail;
+  const previous =
+    previousLabel && card.previous !== null
+      ? `<div><dt>Vorzeitraum · ${escapeHtml(previousLabel)}</dt><dd>${escapeHtml(card.previous)}</dd></div>`
+      : "";
+  const days = rows
+    .map(
+      ({ date, value }) =>
+        `<tr><th scope="row"><time datetime="${date}">${formatDateOnly(new Date(`${date}T12:00:00Z`))}</time></th><td data-label="Wert">${escapeHtml(value)}</td></tr>`,
+    )
+    .join("");
+  return `<section id="report-kpi-detail" class="content-section reports-drilldown" tabindex="-1" aria-labelledby="report-kpi-title"><div class="section-heading"><h2 id="report-kpi-title">${escapeHtml(card.label)}</h2><a href="${escapeHtml(returnUrl)}#report-kpis">Zur Bereichsübersicht</a></div><dl class="reports-drilldown-totals"><div><dt>${escapeHtml(periodLabel)}</dt><dd>${escapeHtml(card.current)}</dd></div>${previous}</dl><h3>Tageswerte</h3>${days ? `<div class="table-wrap"><table class="operations-table"><caption class="sr-only">Tage mit erfassten Vorgängen</caption><thead><tr><th scope="col">Datum</th><th scope="col">Wert</th></tr></thead><tbody>${days}</tbody></table></div>` : emptyState("Keine Tageswerte im Zeitraum", "Keine passenden Vorgänge.")}</section>`;
+};
+
+const reportBreakdown = (
+  group: ReportView[number]["groups"][number],
+): string => {
+  const rows = group.rows
+    .map(
+      (row) =>
+        `<tr><th scope="row">${escapeHtml(row.label)}</th><td data-label="Anzahl">${escapeHtml(row.count)}</td>${group.hasAmount ? `<td data-label="Rabatt">${escapeHtml(row.amount ?? "Nicht verfügbar")}</td>` : ""}</tr>`,
+    )
+    .join("");
+  return `<section class="content-section reports-products"><div class="section-heading"><h2>${escapeHtml(group.label)}</h2>${group.rows.length === 12 ? "<span>Top 12 nach Anzahl je Währung</span>" : ""}</div>${rows ? `<div class="table-wrap"><table class="operations-table"><thead><tr><th scope="col">Gruppe</th><th scope="col">Anzahl</th>${group.hasAmount ? '<th scope="col">Rabatt</th>' : ""}</tr></thead><tbody>${rows}</tbody></table></div>` : emptyState("Keine Daten im Zeitraum", "Keine passenden Vorgänge.")}</section>`;
+};
+
+const reportTrend = (trend: ReportView[number]["trends"][number]): string => {
+  const peak = trend.points.reduce(
+    (max, point) => (point.quantity > max ? point.quantity : max),
+    0n,
+  );
+  if (!peak)
+    return `<figure class="reports-trend"><figcaption>${escapeHtml(trend.label)}</figcaption><p>Keine Aktivität im gewählten Zeitraum.</p></figure>`;
+  const points = trend.points.map((point, index) => {
+    const x =
+      trend.points.length === 1
+        ? 300
+        : 15 + (570 * index) / (trend.points.length - 1);
+    const y = 110 - Number((point.quantity * 94000n) / peak) / 1000;
+    return { ...point, x: x.toFixed(2), y: y.toFixed(2) };
+  });
+  const markers = points
+    .filter(({ quantity }) => quantity > 0n)
+    .map(
+      ({ x, y, date, value }) =>
+        `<circle cx="${x}" cy="${y}" r="3"><title>${date}: ${escapeHtml(value)}</title></circle>`,
+    )
+    .join("");
+  return `<figure class="reports-trend"><figcaption>${escapeHtml(trend.label)}</figcaption><svg viewBox="0 0 600 125" role="img" aria-label="${escapeHtml(trend.label)}: Tagesverlauf"><path class="finance-chart-grid" d="M15 16H585M15 63H585M15 110H585"/><polyline points="${points.map(({ x, y }) => `${x},${y}`).join(" ")}"/>${markers}</svg><div class="reports-chart-axis"><span>${points[0]?.date}</span><span>${points.at(-1)?.date}</span></div><details><summary>Tageswerte</summary><div class="reports-daily-values"><table><thead><tr><th scope="col">Datum</th><th scope="col">Wert</th></tr></thead><tbody>${points.map(({ date, value }) => `<tr><th scope="row"><time datetime="${date}">${date}</time></th><td>${escapeHtml(value)}</td></tr>`).join("")}</tbody></table></div></details></figure>`;
 };
 
 const notificationsContent = (
