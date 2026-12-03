@@ -1,0 +1,10 @@
+[Unit]
+Description=Check for an approved KeyCore staging release
+
+[Timer]
+OnBootSec=2min
+OnUnitInactiveSec=5min
+Unit=keycore-staging-release.service
+
+[Install]
+WantedBy=timers.target

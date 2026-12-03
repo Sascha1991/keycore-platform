@@ -135,6 +135,9 @@ reactivates a consumed challenge and never creates fulfillment/key material.
 
 ## Readiness And Diagnostics
 
+For optional host-side updates after green `main` checks, see
+[automatic hosted staging releases](storefront/staging-auto-release.md).
+
 `npm run staging:preflight` exits non-zero on unsafe configuration, unavailable
 PostgreSQL or migration mismatch. The `STAGING_DEPLOYMENT` readiness role
 requires PostgreSQL, Redis and `STAGING_CONFIGURATION` to be healthy. Unrelated

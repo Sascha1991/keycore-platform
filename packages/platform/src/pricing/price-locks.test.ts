@@ -342,9 +342,15 @@ describe("PriceLockService", () => {
     expect(JSON.stringify(audit.events)).not.toMatch(
       /supplier|cost|credential|secret|productKey|rawPayload/iu,
     );
-    expect(
-      safeJson(harness.locks.customerSafeRepresentation(lock)),
-    ).not.toMatch(/supplier|cost|margin|fingerprint|tax|fee/iu);
+    expect(harness.locks.customerSafeRepresentation(lock)).toStrictEqual({
+      expiresAt: lock.expiresAt,
+      price: {
+        amountMinor: lock.lockedSellPrice.amountMinor,
+        currency: lock.lockedSellPrice.currency,
+      },
+      priceLockId: lock.id,
+      productId: lock.productId,
+    });
     expect(
       JSON.stringify(
         priceLockRevalidationJobPayload({
@@ -535,8 +541,3 @@ class CapturingAudit implements AuditEventPort {
     this.events.push(event);
   }
 }
-
-const safeJson = (value: unknown): string =>
-  JSON.stringify(value, (_key, nested) =>
-    typeof nested === "bigint" ? nested.toString() : nested,
-  );
