@@ -317,6 +317,35 @@ export interface AdminFraudReviewSummary {
   readonly resolvedAt: Date | null;
 }
 
+export interface AdminFraudReviewHistoryEntry {
+  readonly reviewId: string;
+  readonly status: string;
+  readonly resolvedAt: Date;
+}
+
+export interface AdminFraudReviewDetail {
+  readonly review: AdminFraudReviewSummary;
+  readonly history: readonly AdminFraudReviewHistoryEntry[];
+}
+
+export interface AdminFraudReviewMetrics {
+  readonly total: number;
+  readonly open: number;
+  readonly approved: number;
+  readonly rejected: number;
+  readonly cancelled: number;
+  readonly oldestOpenAt: Date | null;
+  readonly decisionSampleSize: number;
+  readonly averageDecisionSeconds: number | null;
+}
+
+export interface AdminFraudReviewDay {
+  readonly date: string;
+  readonly opened: number;
+  readonly approved: number;
+  readonly rejected: number;
+}
+
 export interface AdminOperationsControlSummary {
   readonly capability: string;
   readonly state: "ENABLED" | "PAUSED";
@@ -378,6 +407,13 @@ export interface AdminOperationsRepository {
   listFraudReviews(
     input: AdminRepositoryListInput,
   ): Promise<AdminOperationsPage<AdminFraudReviewSummary>>;
+  fraudReviewMetrics(): Promise<AdminFraudReviewMetrics>;
+  fraudReviewTrend(asOf: Date): Promise<readonly AdminFraudReviewDay[]>;
+  findFraudReview(reviewId: string): Promise<AdminFraudReviewSummary | null>;
+  listFraudReviewHistory(
+    orderId: string,
+    reviewId: string,
+  ): Promise<readonly AdminFraudReviewHistoryEntry[]>;
   listOperationsControls(): Promise<readonly AdminOperationsControlSummary[]>;
   financeSummary(): Promise<readonly AdminFinanceCurrencySummary[]>;
 }
@@ -749,14 +785,55 @@ export class AdminOperationsService {
     );
   }
 
-  public listFraudReviews(
+  public async listFraudReviews(
     principal: AdminPrincipal,
     query: AdminListQuery,
     correlationId: CorrelationId,
   ) {
-    return this.list("fraud", principal, query, correlationId, (input) =>
-      this.repository.listFraudReviews(input),
+    const page = await this.list(
+      "fraud",
+      principal,
+      query,
+      correlationId,
+      (input) => this.repository.listFraudReviews(input),
     );
+    const [metrics, trend] = await Promise.all([
+      this.fraudReviewMetrics(principal),
+      this.repository.fraudReviewTrend(this.now()),
+    ]);
+    return { ...page, metrics, trend };
+  }
+
+  public async fraudReviewMetrics(
+    principal: AdminPrincipal,
+  ): Promise<AdminFraudReviewMetrics> {
+    this.require(principal, "FRAUD_REVIEW_VIEW");
+    return this.repository.fraudReviewMetrics();
+  }
+
+  public async fraudReviewDetail(
+    principal: AdminPrincipal,
+    reviewId: string,
+    correlationId: CorrelationId,
+  ): Promise<AdminFraudReviewDetail | null> {
+    this.require(principal, "FRAUD_REVIEW_VIEW");
+    if (!isUuid(reviewId))
+      throw new AdminAccessError("ADMIN_RESOURCE_UNAVAILABLE");
+    const review = await this.repository.findFraudReview(reviewId);
+    const history = review
+      ? await this.repository.listFraudReviewHistory(
+          review.orderId,
+          review.reviewId,
+        )
+      : [];
+    await this.auditRead(
+      principal,
+      correlationId,
+      "ADMIN_FRAUD_DETAIL_VIEWED",
+      review ? 1 : 0,
+      review ? { id: review.reviewId, type: "FRAUD_RISK" } : undefined,
+    );
+    return review ? { review, history } : null;
   }
 
   public async controls(
@@ -921,7 +998,7 @@ export class AdminOperationsService {
         ...fraud.items.map((item) => ({
           category: "FRAUD" as const,
           detail: `Bestellung ${item.orderId}`,
-          href: "/admin/fraud",
+          href: `/admin/fraud/${encodeURIComponent(item.reviewId)}`,
           id: `fraud:${item.reviewId}`,
           occurredAt: item.openedAt,
           title: "Manuelle Betrugsprüfung erforderlich",
@@ -1019,12 +1096,16 @@ export class AdminOperationsService {
     correlationId: CorrelationId,
     action: string,
     resultCount: number,
+    entity: AuditEvent["entity"] = {
+      id: "admin-operations",
+      type: "ADMIN_PORTAL",
+    },
   ): Promise<void> {
     await this.audit.append(
       validateAuditEvent({
         actor: { id: principal.adminId, type: "ADMIN" },
         correlationId,
-        entity: { id: "admin-operations", type: "ADMIN_PORTAL" },
+        entity,
         environment: this.environment,
         eventType: "ADMIN_ACTION",
         metadata: { action, resultCount },

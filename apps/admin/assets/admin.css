@@ -1718,6 +1718,61 @@ td:first-child {
   }
 }
 
+.fraud-metrics {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  margin-bottom: 1rem;
+}
+.fraud-metrics .metric-card {
+  grid-template-columns: 58px minmax(0, 1fr);
+  min-width: 0;
+  min-height: 112px;
+}
+.fraud-metrics .metric-copy { overflow-wrap: anywhere; }
+.fraud-metrics .metric-card:nth-child(2) .metric-icon { background: #b66d00; }
+.fraud-metrics .metric-card:nth-child(3) .metric-icon { background: #237f4e; }
+.fraud-metrics .metric-card:nth-child(4) .metric-icon { background: #a93642; }
+.fraud-metrics .metric-card:nth-child(3)::after { background: #237f4e; }
+.fraud-search { grid-template-columns: minmax(0, 1fr) auto; }
+.fraud-filter-panel summary { display: flex; align-items: center; gap: .5rem; }
+.fraud-filter-panel .filter-bar {
+  grid-template-columns: minmax(0, 260px) auto auto;
+  justify-content: start;
+}
+.fraud-review-notice {
+  display: flex;
+  align-items: center;
+  gap: .65rem;
+  margin: 0 0 1rem;
+  color: var(--muted);
+}
+.fraud-review-notice > .icon { color: var(--orange); }
+.operations-table.fraud-table { min-width: 0; table-layout: fixed; }
+.fraud-table th, .fraud-table td { overflow-wrap: anywhere; }
+.fraud-table .fraud-empty-row td {
+  padding: 1.75rem 1rem;
+  color: var(--muted);
+}
+.fraud-empty-state { display: flex; align-items: center; justify-content: center; gap: .75rem; }
+.fraud-empty-state > .icon { color: #6eb2ff; }
+.fraud-empty-state p { margin: .35rem 0 0; }
+.fraud-detail-state { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.fraud-trend-table { min-width: 0; table-layout: fixed; font-variant-numeric: tabular-nums; }
+.fraud-trend-table th, .fraud-trend-table td { overflow-wrap: anywhere; }
+.fraud-trend-table thead th:not(:first-child), .fraud-trend-table td { text-align: right; }
+.fraud-trend-table tbody th { background: transparent; text-transform: none; }
+@media (max-width: 1180px) {
+  .fraud-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 768px) {
+  .fraud-metrics { grid-template-columns: 1fr; }
+  .fraud-detail-state { grid-template-columns: 1fr; }
+  .fraud-trend-table th, .fraud-trend-table td { padding: .5rem .3rem; }
+  .fraud-search { grid-template-columns: 1fr; }
+  .fraud-filter-panel .filter-bar { grid-template-columns: minmax(0, 1fr); justify-content: stretch; }
+  .fraud-table tr.fraud-empty-row { display: block; }
+  .fraud-table .fraud-empty-row td { padding: .5rem 0; }
+  .fraud-table .fraud-empty-row td::before { content: none; }
+}
 /* Human browser review correction 04: products catalog and detail. */
 .product-search { grid-template-columns: minmax(260px, 1fr) auto auto; flex: 1 1 560px; min-width: min(620px, 100%); }
 .product-metrics { grid-template-columns: repeat(4, minmax(180px, 1fr)); margin-bottom: .75rem; }

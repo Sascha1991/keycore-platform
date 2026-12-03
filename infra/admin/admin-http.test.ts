@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import {
   AdminAuthenticationService,
@@ -39,6 +39,8 @@ const origin = "https://admin.staging.keyrano.de";
 const adminId = "a1000000-0000-4000-8000-000000000001";
 const staffAdminId = "a1000000-0000-4000-8000-000000000002";
 const targetOrderId = orderId("20000000-0000-4000-8000-000000000001");
+const fraudReviewId = "20000000-0000-4000-8000-000000000008";
+const earlierFraudReviewId = "20000000-0000-4000-8000-000000000009";
 
 describe("AdminHttpController", () => {
   it("does not accept a customer or missing admin session", async () => {
@@ -574,7 +576,9 @@ describe("AdminHttpController", () => {
     const response = await fixture().handle(authenticated("GET", "/admin/"));
 
     expect(response.statusCode).toBe(200);
-    expect(response.body).toContain("/admin/assets/admin.css?v=1.1.13");
+    expect(response.body).toMatch(
+      /\/admin\/assets\/admin\.css\?v=\d+\.\d+\.\d+"/u,
+    );
     expect(response.body).toContain('class="admin-shell"');
     expect(response.body).toContain('class="admin-toolbar"');
     expect(response.body).toContain('id="icon-home"');
@@ -591,6 +595,207 @@ describe("AdminHttpController", () => {
     expect(response.body).toContain('class="environment-badge">STAGING');
     expect(response.body).not.toMatch(/>\s*(BE|AU|IB|FG)\s*</u);
     expect(response.body).not.toMatch(/onclick=|alert\(/u);
+  });
+
+  it("keeps the fraud workspace usable with no reviews and a selected filter", async () => {
+    const request = authenticated("GET", "/admin/fraud");
+    request.query.set("search", targetOrderId);
+    request.query.set("status", "OPEN");
+    const response = await fixture({ emptyFraud: true }).handle(request);
+    expect(response.statusCode).toBe(200);
+    expect(response.body).toContain('class="metric-grid fraud-metrics"');
+    expect(response.body).toContain('<use href="#icon-check">');
+    expect(response.body).toContain('<option value="OPEN" selected>');
+    expect(response.body).toContain(
+      'aria-controls="list-filter" aria-expanded="true"',
+    );
+    expect(response.body).toContain('<th scope="col">Bestellung</th>');
+    expect(response.body).toContain("Keine passenden Prüfungen");
+    expect(response.body).toContain(
+      `href="/admin/fraud?search=${targetOrderId}&amp;status=OPEN&amp;panel=closed" aria-current="true"`,
+    );
+    expect(response.body).toContain(
+      "<strong>9</strong><small>Gesamtbestand</small>",
+    );
+    expect(response.body).not.toContain("Prüfregeln");
+    expect(response.body).toContain("Prüfstatistik");
+    expect(response.body).toContain("<dt>Storniert</dt><dd>1</dd>");
+    expect(response.body).toContain(
+      "<dt>Ø Entscheidungszeit</dt><dd>24 Min.</dd>",
+    );
+    expect(response.body).toContain(
+      "<dt>Ausgewertete Freigaben und Ablehnungen</dt><dd>5</dd>",
+    );
+    expect(response.body).toContain("Ältester offener Fall seit");
+    expect(response.body).toContain("Prüfverlauf");
+    expect(response.body).toContain("01.09.2026 bis 02.09.2026");
+    expect(response.body).toContain("Berliner Zeit · heute bis jetzt");
+    expect(response.body).toContain(
+      'datetime="2026-09-02">02.09.2026</time></th><td>0</td><td>1</td><td>0</td>',
+    );
+  });
+
+  it("shows truthful fraud statistics with no history and keeps them role-scoped", async () => {
+    const request = authenticated("GET", "/admin/fraud");
+    const empty = await fixture({
+      emptyFraud: true,
+      noFraudHistory: true,
+    }).handle(request);
+    expect(empty.statusCode).toBe(200);
+    expect(empty.body).toContain(
+      "Aktuell liegen keine manuellen Prüfungen vor.",
+    );
+    expect(empty.body).toContain("<dt>Offen</dt><dd>0</dd>");
+    expect(empty.body).toContain("Keine offenen Prüfungen");
+    expect(empty.body).toContain("Keine auswertbaren Entscheidungen");
+    expect(empty.body).toContain(
+      "Keine neuen Prüfungen, Freigaben oder Ablehnungen im Zeitraum.",
+    );
+    const denied = await fixture({ role: "SUPPORT" }).handle(request);
+    expect(denied.statusCode).toBe(403);
+    expect(denied.body).not.toContain("Prüfstatistik");
+    expect(denied.body).not.toContain("Prüfverlauf");
+  });
+
+  it("shows the shared open fraud count on the dashboard only to authorized roles", async () => {
+    const request = authenticated("GET", "/admin/");
+    const controller = fixture();
+    const dashboard = await controller.handle(request);
+    expect(dashboard.statusCode).toBe(200);
+    expect(dashboard.body).toContain(
+      "<strong>Offene Betrugsprüfungen</strong><small>3 offene Prüffälle</small>",
+    );
+    expect(dashboard.body).toContain(
+      'href="/admin/fraud?status=OPEN&amp;panel=closed"',
+    );
+    expect(dashboard.body).toContain(
+      "<span>Aufmerksamkeit</span><strong>0</strong>",
+    );
+    const queue = await controller.handle(authenticated("GET", "/admin/fraud"));
+    expect(queue.body).toContain(
+      "<strong>3</strong><small>Gesamtbestand</small>",
+    );
+    for (const restricted of [
+      fixture({ role: "SUPPORT" }),
+      fixture({ role: "FINANCE" }),
+      fixture({ noFraudHistory: true }),
+    ]) {
+      const response = await restricted.handle(request);
+      expect(response.statusCode).toBe(200);
+      expect(response.body).not.toContain("Offene Betrugsprüfungen");
+      expect(response.body).not.toContain("/admin/fraud?status=OPEN");
+      expect(response.body).toContain("Kein aktueller Handlungsbedarf");
+    }
+  });
+
+  it("opens a fraud case without exposing raw reasons or unauthorized order links", async () => {
+    const path = `/admin/fraud/${fraudReviewId}`;
+    const orderLink = `href="/admin/orders/${targetOrderId}"`;
+    const owner = fixture();
+    const queue = await owner.handle(authenticated("GET", "/admin/fraud"));
+    expect(queue.body).toContain(`href="${path}"`);
+    expect(queue.body).toContain(
+      "Manuelle Prüfung erforderlich, Zahlungsprüfung, Bestellmuster",
+    );
+    expect(queue.body).not.toContain("VELOCITY_ORDER_COUNT_REVIEW");
+    const detail = await owner.handle(authenticated("GET", path));
+    expect(detail.statusCode).toBe(200);
+    expect(detail.body).toContain("Betrugsprüfung im Detail");
+    expect(detail.body).toContain("Noch nicht abgeschlossen");
+    expect(detail.body).toContain("Manuelle Prüfung erforderlich");
+    expect(detail.body).toContain(
+      "<li>Zahlungsprüfung</li><li>Bestellmuster</li>",
+    );
+    expect(detail.body).toContain("Zurück zu den Prüfungen");
+    expect(detail.body).toContain("Weitere abgeschlossene Prüfungen");
+    expect(detail.body).toContain(
+      "keine weiteren abgeschlossenen Prüfungen verfügbar",
+    );
+    expect(detail.body).toContain(orderLink);
+    expect(detail.body).toContain("KR0000001");
+    expect(detail.body).toContain("<dt>Produkt</dt><dd>Arena Eleven</dd>");
+    expect(detail.body).toContain("<dt>Menge</dt><dd>1</dd>");
+    expect(detail.body).toContain("21,99 EUR");
+    expect(detail.body).toContain("<dt>Zahlung</dt><dd>Erfasst</dd>");
+    expect(detail.body).toContain("customer@example.test");
+    expect(detail.body).not.toContain("safe-external-reference");
+    expect(detail.body).not.toContain("INTERNAL_TEST_SIGNAL");
+    expect(detail.body).not.toContain("VELOCITY_ORDER_COUNT_REVIEW");
+    expect(detail.body).not.toContain("VELOCITY_AMOUNT_REVIEW");
+    const auditor = fixture({ role: "SECURITY_AUDITOR" });
+    const auditDetail = await auditor.handle(authenticated("GET", path));
+    expect(auditDetail.statusCode).toBe(200);
+    expect(auditDetail.body).toContain(targetOrderId);
+    expect(auditDetail.body).not.toContain(orderLink);
+    expect(auditDetail.body).not.toContain("customer@example.test");
+    expect(auditDetail.body).not.toContain("Arena Eleven");
+    expect(auditDetail.body).not.toContain("21,99 EUR");
+    expect(
+      (await auditor.handle(authenticated("GET", "/admin/fraud"))).body,
+    ).not.toContain(orderLink);
+    await expect(
+      fixture({ role: "SUPPORT" }).handle(authenticated("GET", path)),
+    ).resolves.toMatchObject({ statusCode: 403 });
+    await expect(
+      owner.handle(authenticated("GET", `/admin/fraud/${targetOrderId}`)),
+    ).resolves.toMatchObject({ statusCode: 404 });
+    const missingOrder = await fixture({ fraudOrderMissing: true }).handle(
+      authenticated("GET", path),
+    );
+    expect(missingOrder.statusCode).toBe(200);
+    expect(missingOrder.body).toContain("Bestelldaten sind nicht verfügbar.");
+    expect(missingOrder.body).not.toContain(orderLink);
+    const hiddenReasons = fixture({ fraudReasons: ["INTERNAL_TEST_SIGNAL"] });
+    for (const route of ["/admin/fraud", path]) {
+      const noReasons = await hiddenReasons.handle(authenticated("GET", route));
+      expect(noReasons.body).toContain("Keine anzeigbaren Prüfgründe");
+      expect(noReasons.body).not.toContain("INTERNAL_TEST_SIGNAL");
+    }
+  });
+
+  it("shows links to other resolved fraud cases only for permitted viewers", async () => {
+    const request = authenticated("GET", `/admin/fraud/${fraudReviewId}`);
+    const historyHref = `href="/admin/fraud/${earlierFraudReviewId}"`;
+    const auditor = await fixture({
+      role: "SECURITY_AUDITOR",
+      fraudHistory: true,
+    }).handle(request);
+    expect(auditor.statusCode).toBe(200);
+    expect(auditor.body).toContain(historyHref);
+    expect(auditor.body).toContain("<strong>Abgelehnt</strong>");
+    expect(auditor.body).not.toContain("customer@example.test");
+    const denied = await fixture({
+      role: "SUPPORT",
+      fraudHistory: true,
+    }).handle(request);
+    expect(denied.statusCode).toBe(403);
+    expect(denied.body).not.toContain(historyHref);
+  });
+
+  it("shows elapsed wait for an open review and stable duration for a resolved review", async () => {
+    const path = `/admin/fraud/${fraudReviewId}`;
+    const clock = vi.spyOn(Date, "now");
+    try {
+      clock.mockReturnValue(Date.parse("2026-09-02T11:05:00Z"));
+      const open = await fixture().handle(authenticated("GET", path));
+      expect(open.body).toContain("Wartezeit: 2 Std. 5 Min.");
+      expect(open.body).toContain(
+        "Die offene Prüfung blockiert Beschaffung und Produktschlüsselzugriff.",
+      );
+      const closed = fixture({
+        fraudResolvedAt: new Date("2026-09-02T09:32:00Z"),
+      });
+      clock.mockReturnValue(Date.parse("2026-09-04T11:05:00Z"));
+      const resolved = await closed.handle(authenticated("GET", path));
+      expect(resolved.body).toContain("Prüfdauer: 32 Min.");
+      expect(resolved.body).not.toContain("Wartezeit:");
+      expect(resolved.body).not.toContain("Die offene Prüfung blockiert");
+      clock.mockReturnValue(Date.parse("2026-09-02T08:59:00Z"));
+      const invalid = await fixture().handle(authenticated("GET", path));
+      expect(invalid.body).toContain("Wartezeit: Nicht verfügbar");
+    } finally {
+      clock.mockRestore();
+    }
   });
 
   it("renders real operational read models and keeps finance role-scoped", async () => {
@@ -1053,6 +1258,9 @@ describe("AdminHttpController", () => {
     expect(ownerResponse.body).toContain(
       "Manuelle Betrugsprüfung erforderlich",
     );
+    expect(ownerResponse.body).toContain(
+      `href="/admin/fraud/${fraudReviewId}"`,
+    );
     expect(ownerResponse.body).not.toMatch(
       /class="[^"]*(badge-count|unread-count)/iu,
     );
@@ -1068,6 +1276,7 @@ describe("AdminHttpController", () => {
     expect(supportResponse.body).not.toContain(
       "Manuelle Betrugsprüfung erforderlich",
     );
+    expect(supportResponse.body).not.toContain(`/admin/fraud/${fraudReviewId}`);
     expect(supportResponse.body).not.toContain("Betriebsfunktion pausiert");
   });
 
@@ -1727,6 +1936,12 @@ const fixture = (
     readonly backendUnavailable?: boolean;
     readonly controlMutation?: AdminOperationsControlMutationPort;
     readonly customerAccessConfirmed?: boolean;
+    readonly emptyFraud?: boolean;
+    readonly noFraudHistory?: boolean;
+    readonly fraudOrderMissing?: boolean;
+    readonly fraudHistory?: boolean;
+    readonly fraudReasons?: readonly string[];
+    readonly fraudResolvedAt?: Date;
     readonly supportOperations?: AdminSupportOperationsPort;
     readonly supplierMutations?: AdminSupplierMutationRepository;
     readonly supplierIntegrated?: boolean;
@@ -1734,12 +1949,27 @@ const fixture = (
     readonly promotionEvidence?: boolean;
     readonly delayed?: StagingDelayedFulfillmentPort;
     readonly delayedEligible?: boolean;
-    readonly role?: "PROJECT_OWNER" | "SUPPORT" | "FINANCE";
+    readonly role?:
+      "PROJECT_OWNER" | "SUPPORT" | "FINANCE" | "SECURITY_AUDITOR";
     readonly passwordResetResult?:
       "COMPLETED" | "INVALID_OR_EXPIRED" | "PASSWORD_INVALID";
   } = {},
 ): AdminHttpController => {
   const audit = new MemoryAudit();
+  const fraudReview = {
+    openedAt: new Date("2026-09-02T09:00:00.000Z"),
+    orderId: targetOrderId,
+    reasonCodes: options.fraudReasons ?? [
+      "MANUAL_REVIEW_POLICY_MATCH",
+      "PAYMENT_NOT_CONFIRMED",
+      "VELOCITY_ORDER_COUNT_REVIEW",
+      "VELOCITY_AMOUNT_REVIEW",
+      "INTERNAL_TEST_SIGNAL",
+    ],
+    resolvedAt: options.fraudResolvedAt ?? null,
+    reviewId: fraudReviewId,
+    status: options.fraudResolvedAt ? "APPROVED" : "OPEN",
+  };
   const sessions: AdminSessionRepository = {
     findByHash: async (hash) => {
       if (hash === hashAdminSession(rawSession, hmacMaterial)) {
@@ -1810,6 +2040,7 @@ const fixture = (
         totalOrders: 1,
       };
     },
+    findSummary: async () => (options.fraudOrderMissing ? null : summary()),
     findDetail: async () => ({
       ...(options.delayedEligible ? eligibleSummary() : summary()),
       correlationId: "corr-admin",
@@ -1974,18 +2205,47 @@ const fixture = (
       orderCount: 1,
       verificationState: "VERIFIED",
     }),
-    listFraudReviews: async () => ({
-      items: [
-        {
-          openedAt: new Date("2026-09-02T09:00:00.000Z"),
-          orderId: targetOrderId,
-          reasonCodes: ["MANUAL_REVIEW_REQUIRED"],
-          resolvedAt: null,
-          reviewId: targetOrderId,
-          status: "OPEN",
-        },
-      ],
+    fraudReviewMetrics: async () => ({
+      total: options.noFraudHistory ? 0 : 9,
+      open: options.noFraudHistory ? 0 : 3,
+      approved: options.noFraudHistory ? 0 : 4,
+      rejected: options.noFraudHistory ? 0 : 1,
+      cancelled: options.noFraudHistory ? 0 : 1,
+      oldestOpenAt: options.noFraudHistory ? null : fraudReview.openedAt,
+      decisionSampleSize: options.noFraudHistory ? 0 : 5,
+      averageDecisionSeconds: options.noFraudHistory ? null : 1440,
     }),
+    fraudReviewTrend: async () => [
+      {
+        date: "2026-09-01",
+        opened: options.noFraudHistory ? 0 : 1,
+        approved: 0,
+        rejected: 0,
+      },
+      {
+        date: "2026-09-02",
+        opened: 0,
+        approved: options.noFraudHistory ? 0 : 1,
+        rejected: 0,
+      },
+    ],
+    listFraudReviews: async () => ({
+      items: options.emptyFraud ? [] : [fraudReview],
+    }),
+    findFraudReview: async (id) =>
+      !options.emptyFraud && id === fraudReviewId ? fraudReview : null,
+    listFraudReviewHistory: async (order, review) =>
+      options.fraudHistory &&
+      order === targetOrderId &&
+      review === fraudReviewId
+        ? [
+            {
+              reviewId: earlierFraudReviewId,
+              status: "REJECTED",
+              resolvedAt: new Date("2026-09-01T10:00:00Z"),
+            },
+          ]
+        : [],
     listOperationsControls: async () => [
       {
         capability: "PROCUREMENT_CREATE",

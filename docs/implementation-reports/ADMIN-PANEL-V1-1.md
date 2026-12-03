@@ -355,6 +355,47 @@ open cases, work in progress, and high-priority cases.
 - The activity timeline displayed recorded transitions, actor names and
   employee IDs, including employee ID `1001` for the local Staging Project Owner.
 
+## Category 08 layout review
+
+The Fraud Review workspace uses the shared action bar and centered KPI icons.
+The four KPI counts come from the full PostgreSQL review queue, independently
+of search, status and pagination. The KPI links filter the list without opening
+the detail filter or dropping the current search. The review table keeps its
+column headings when empty.
+
+The fraud statistics use the same unfiltered PostgreSQL aggregate, including
+cancelled reviews and the oldest open review's timestamp. The average decision
+time is measured from opening to resolution for approved or rejected reviews
+with nonnegative durations. Open and cancelled cases are excluded; the UI
+shows the sample size and distinguishes missing data from zero.
+
+The review trend counts the last 14 Berlin calendar days, including the current
+partial day. New cases use the opening date; approvals and rejections use the
+resolution date and exclude invalid negative durations and cancellations.
+The database returns only daily aggregates, independent of list filters.
+
+The dashboard links authorized viewers to the open fraud queue under
+Handlungsbedarf using the same open count as the fraud workspace. Order KPIs
+continue to count orders, not fraud cases. The notification center links each
+authorized open-fraud notice directly to its review detail.
+
+Each review opens a read-only detail with its status, opening and resolution
+timestamps. The list and detail share an explicit mapping from known risk
+reasons to deduplicated German categories. Unknown or non-display reasons
+are omitted and no rule identifiers, thresholds, or raw reasons are shown.
+The order link requires order-view
+permission. With that permission, the detail also shows the order number,
+product, quantity, amount, payment and order statuses, and the available
+contact email from the order summary. It does not load claim or fulfillment
+secret records. Review and order-context reads are audited without including
+raw reasons or internal risk signals. Open cases show their elapsed wait and
+the risk-block notice. Resolved cases show the fixed duration between opening
+and resolution. The detail also lists up to ten other resolved reviews for
+the same order, most recent resolution first, without operator identities or
+internal signals. The detail read records the review ID as its audit target.
+The admin runtime does not wire a trusted fraud-resolution
+authority, so this workspace remains read-only.
+
 ## Deployment classification
 
 Migration `037_admin_employee_numbers` reserves employee ID `1001` for the

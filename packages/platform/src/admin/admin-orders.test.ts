@@ -35,6 +35,44 @@ const auditor: AdminPrincipal = {
 const targetOrderId = orderId("20000000-0000-4000-8000-000000000001");
 
 describe("secure admin authentication and orders", () => {
+  it("only reads fraud order context with both capabilities and audits the order", async () => {
+    const repository = repositoryFixture();
+    const audit = new MemoryAudit();
+    const service = new AdminOrderService(
+      repository,
+      audit,
+      hmacMaterial,
+      "STAGING",
+      () => now,
+    );
+    const correlation = correlationId("fraud-order-context-test");
+    await expect(
+      service.fraudOrderContext(auditor, targetOrderId, correlation),
+    ).rejects.toMatchObject({
+      reasonCode: "ADMIN_ACCESS_DENIED",
+    });
+    await expect(
+      service.fraudOrderContext(
+        { ...owner, roles: ["SUPPORT"] },
+        targetOrderId,
+        correlation,
+      ),
+    ).rejects.toMatchObject({
+      reasonCode: "ADMIN_ACCESS_DENIED",
+    });
+    expect(repository.findSummary).not.toHaveBeenCalled();
+    await expect(
+      service.fraudOrderContext(owner, targetOrderId, correlation),
+    ).resolves.toMatchObject({ orderId: targetOrderId });
+    expect(repository.findSummary).toHaveBeenCalledWith(targetOrderId);
+    expect(repository.findDetail).not.toHaveBeenCalled();
+    expect(audit.events.at(-1)).toMatchObject({
+      correlationId: correlation,
+      entity: { id: targetOrderId, type: "ORDER" },
+      metadata: { action: "ADMIN_FRAUD_ORDER_CONTEXT_VIEWED", found: true },
+    });
+  });
+
   it("stores and looks up only an HMAC session hash", async () => {
     const rawSession = "opaque-admin-session-value-1234567890abcdef";
     const repository: AdminSessionRepository = {
@@ -491,6 +529,7 @@ const repositoryFixture = (): AdminOrderReadRepository => ({
     totalOrders: 1,
   })),
   findDetail: vi.fn(async () => detail()),
+  findSummary: vi.fn(async () => summary()),
   list: vi.fn(async () => ({
     metrics: orderMetrics,
     orders: [summary()],

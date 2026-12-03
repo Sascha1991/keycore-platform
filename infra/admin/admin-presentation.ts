@@ -7,6 +7,7 @@ import {
   type AdminRole,
   type AdminStaffSummary,
   type AuditOutcome,
+  type FraudRiskReasonCode,
   type FulfillmentDeliveryState,
   type FulfillmentRetrievalState,
   type FulfillmentStatus,
@@ -207,6 +208,8 @@ export const knownAdminAuditCodes = [
   "ADMIN_CUSTOMERS_VIEWED",
   "ADMIN_FINANCE_VIEWED",
   "ADMIN_FRAUD_VIEWED",
+  "ADMIN_FRAUD_DETAIL_VIEWED",
+  "ADMIN_FRAUD_ORDER_CONTEXT_VIEWED",
   "ADMIN_INPUT_INVALID",
   "ADMIN_KEY_NOT_AVAILABLE",
   "ADMIN_KEY_REVEAL_DENIED",
@@ -256,6 +259,9 @@ export const adminAuditCodeLabels = {
   ADMIN_CUSTOMERS_VIEWED: "Kundenliste aufgerufen",
   ADMIN_FINANCE_VIEWED: "Finanzübersicht aufgerufen",
   ADMIN_FRAUD_VIEWED: "Betrugsprüfungen aufgerufen",
+  ADMIN_FRAUD_DETAIL_VIEWED: "Betrugsprüfung im Detail aufgerufen",
+  ADMIN_FRAUD_ORDER_CONTEXT_VIEWED:
+    "Bestellkontext zur Betrugsprüfung aufgerufen",
   ADMIN_INPUT_INVALID: "Ungültige Admin-Eingabe",
   ADMIN_KEY_NOT_AVAILABLE: "Produktschlüssel nicht verfügbar",
   ADMIN_KEY_REVEAL_DENIED: "Produktschlüsselzugriff abgelehnt",
@@ -422,10 +428,41 @@ export const adminAuditCodeLabel = (code: string): string => {
     : "Unbekannter Vorgang";
 };
 
+const fraudReasonCategories = {
+  RISK_POLICY_ALLOW: null,
+  PAYMENT_NOT_CONFIRMED: "Zahlungsprüfung",
+  ORDER_STATE_INVALID: "Bestellprüfung",
+  INVALID_ORDER_AMOUNT: "Bestellprüfung",
+  CURRENCY_UNSUPPORTED: "Bestellprüfung",
+  CUSTOMER_UNVERIFIED: "Kontoprüfung",
+  MANUAL_REVIEW_POLICY_MATCH: "Manuelle Prüfung erforderlich",
+  RISK_RULE_EXCEPTION: "Prüfdaten nicht verlässlich verfügbar",
+  RISK_FACTS_UNAVAILABLE: "Prüfdaten nicht verlässlich verfügbar",
+  VELOCITY_ORDER_COUNT_REVIEW: "Bestellmuster",
+  VELOCITY_ORDER_COUNT_DENY: "Bestellmuster",
+  VELOCITY_AMOUNT_REVIEW: "Bestellmuster",
+  VELOCITY_AMOUNT_DENY: "Bestellmuster",
+  VELOCITY_SIGNAL_UNAVAILABLE: "Prüfdaten nicht verlässlich verfügbar",
+  VELOCITY_TIMESTAMP_ANOMALY: "Prüfdaten nicht verlässlich verfügbar",
+} as const satisfies Readonly<Record<FraudRiskReasonCode, string | null>>;
+
+export const adminFraudReasonLabels = (
+  codes: readonly string[],
+): readonly string[] => {
+  const categories = new Set<string>();
+  for (const code of codes) {
+    if (!hasOwn(fraudReasonCategories, code)) continue;
+    const category = fraudReasonCategories[code];
+    if (category) categories.add(category);
+  }
+  return [...categories];
+};
+
 export const adminEntityTypeLabel = (entityType: string): string => {
   if (entityType === "ADMIN_IDENTITY") return "Mitarbeiter";
   if (entityType === "ADMIN_PORTAL") return "Admin-Bereich";
   if (entityType === "ORDER") return "Bestellung";
+  if (entityType === "FRAUD_RISK") return "Risikoprüfung";
   return "Objekt";
 };
 

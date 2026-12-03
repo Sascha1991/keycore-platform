@@ -12,6 +12,8 @@ import {
   type OrderId,
 } from "../../packages/platform/src/contracts.js";
 import type { Queryable, TransactionalQueryable } from "./client.js";
+import { PostgresAdminOperationsRepository } from "./admin-operations-repository.js";
+import { PostgresAdminOrderReadRepository } from "./admin-repositories.js";
 import { PostgresFraudRiskRepository } from "./fraud-risk-repositories.js";
 import { PostgresTestDatabase } from "./test-database.js";
 
@@ -20,6 +22,163 @@ const now = new Date("2026-08-27T10:00:00.000Z");
 const velocityCorrelationTestKey = "test-velocity-correlation-key-000001";
 
 describe.skipIf(!connectionString)("PostgresFraudRiskRepository", () => {
+  it("aggregates the full admin review queue independently of filters and page size", async () => {
+    await withDatabase(async (database) => {
+      const admin = new PostgresAdminOperationsRepository(database);
+      await expect(admin.fraudReviewMetrics()).resolves.toEqual({
+        total: 0,
+        open: 0,
+        approved: 0,
+        rejected: 0,
+        cancelled: 0,
+        oldestOpenAt: null,
+        decisionSampleSize: 0,
+        averageDecisionSeconds: null,
+      });
+      const order = await createOrder(database, {
+        paymentStatus: "PENDING",
+        status: "AWAITING_PAYMENT",
+      });
+      const service = new FraudRiskService({
+        now: () => now,
+        repository: repository(database),
+      });
+      await service.evaluateOrder({
+        correlationId: correlationId("pg-fraud-metrics"),
+        orderId: order,
+      });
+      await database.query(
+        `
+        INSERT INTO fraud_manual_review_cases(
+          id, order_id, source, status, evaluation_id, fact_fingerprint,
+          reason_codes, opened_at, resolved_at, resolution, operator_reference
+        )
+        SELECT gen_random_uuid(), review.order_id, review.source, states.status,
+          review.evaluation_id, review.fact_fingerprint, review.reason_codes,
+          review.opened_at, review.opened_at + states.elapsed, states.status, 'synthetic-operator'
+        FROM fraud_manual_review_cases review
+        CROSS JOIN (VALUES
+          ('APPROVED', interval '10 minutes'),
+          ('REJECTED', interval '30 minutes'),
+          ('CANCELLED', interval '2 hours'),
+          ('REJECTED', interval '-1 minute')
+        ) AS states(status, elapsed)
+        WHERE review.order_id = $1 AND review.status = 'OPEN'
+      `,
+        [order],
+      );
+      const { items } = await admin.listFraudReviews({
+        limit: 1,
+        status: "APPROVED",
+      });
+      expect(items).toMatchObject([{ status: "APPROVED" }]);
+      const [approved] = items;
+      if (!approved) throw new Error("Expected an approved review");
+      await expect(admin.findFraudReview(approved.reviewId)).resolves.toEqual(
+        approved,
+      );
+      await expect(admin.findFraudReview(randomUUID())).resolves.toBeNull();
+      const history = await admin.listFraudReviewHistory(
+        order,
+        approved.reviewId,
+      );
+      expect(history.map((entry) => entry.status)).toEqual([
+        "CANCELLED",
+        "REJECTED",
+      ]);
+      expect(history.map((entry) => entry.resolvedAt.toISOString())).toEqual([
+        "2026-08-27T12:00:00.000Z",
+        "2026-08-27T10:30:00.000Z",
+      ]);
+      expect(history[0]).not.toHaveProperty("reasonCodes");
+      await expect(
+        admin.listFraudReviewHistory(randomUUID(), approved.reviewId),
+      ).resolves.toEqual([]);
+      const orders = new PostgresAdminOrderReadRepository(database);
+      const context = await orders.findSummary(orderId(approved.orderId));
+      expect(context).toMatchObject({
+        orderId: order,
+        paymentStatus: "PENDING",
+      });
+      expect(context).not.toHaveProperty("guestClaimStatus");
+      expect(context).not.toHaveProperty("encryptedSecretAvailable");
+      expect(context).not.toHaveProperty("externalSupplierOrderId");
+      await expect(admin.fraudReviewMetrics()).resolves.toEqual({
+        total: 5,
+        open: 1,
+        approved: 1,
+        rejected: 2,
+        cancelled: 1,
+        oldestOpenAt: now,
+        decisionSampleSize: 2,
+        averageDecisionSeconds: 1200,
+      });
+    });
+  }, 30_000);
+
+  it("counts openings and decisions on separate Berlin dates in the bounded trend", async () => {
+    await withDatabase(async (database) => {
+      const asOf = new Date("2026-08-27T22:15:00Z");
+      const admin = new PostgresAdminOperationsRepository(database);
+      const empty = await admin.fraudReviewTrend(asOf);
+      expect(empty).toHaveLength(14);
+      expect(empty[0]).toEqual({
+        date: "2026-08-15",
+        opened: 0,
+        approved: 0,
+        rejected: 0,
+      });
+      expect(empty.at(-1)).toEqual({
+        date: "2026-08-28",
+        opened: 0,
+        approved: 0,
+        rejected: 0,
+      });
+      const order = await createOrder(database, {
+        paymentStatus: "PENDING",
+        status: "AWAITING_PAYMENT",
+      });
+      const service = new FraudRiskService({
+        now: () => now,
+        repository: repository(database),
+      });
+      await service.evaluateOrder({
+        correlationId: correlationId("pg-fraud-trend"),
+        orderId: order,
+      });
+      await database.query(
+        `
+        INSERT INTO fraud_manual_review_cases(
+          id, order_id, source, status, evaluation_id, fact_fingerprint,
+          reason_codes, opened_at, resolved_at, resolution, operator_reference
+        )
+        SELECT gen_random_uuid(), review.order_id, review.source, cases.status,
+          review.evaluation_id, review.fact_fingerprint, review.reason_codes,
+          cases.opened, cases.resolved, cases.status, 'synthetic-operator'
+        FROM fraud_manual_review_cases review
+        CROSS JOIN (VALUES
+          ('APPROVED', timestamptz '2026-08-14 21:59Z', timestamptz '2026-08-14 22:00Z'),
+          ('REJECTED', timestamptz '2026-08-27 21:59Z', timestamptz '2026-08-27 22:01Z'),
+          ('CANCELLED', timestamptz '2026-08-27 22:02Z', timestamptz '2026-08-27 22:03Z'),
+          ('APPROVED', timestamptz '2026-08-27 22:16Z', timestamptz '2026-08-27 22:18Z'),
+          ('REJECTED', timestamptz '2026-08-27 22:05Z', timestamptz '2026-08-27 22:04Z')
+        ) AS cases(status, opened, resolved)
+        WHERE review.order_id = $1 AND review.status = 'OPEN'
+        `,
+        [order],
+      );
+      const trend = await admin.fraudReviewTrend(asOf);
+      expect(trend).toHaveLength(14);
+      expect(
+        trend.filter((day) => day.opened || day.approved || day.rejected),
+      ).toEqual([
+        { date: "2026-08-15", opened: 0, approved: 1, rejected: 0 },
+        { date: "2026-08-27", opened: 2, approved: 0, rejected: 0 },
+        { date: "2026-08-28", opened: 2, approved: 0, rejected: 1 },
+      ]);
+    });
+  }, 30_000);
+
   it("persists idempotent evaluations, re-evaluates changed facts and keeps one open fraud case", async () => {
     await withDatabase(async (database) => {
       const order = await createOrder(database, {

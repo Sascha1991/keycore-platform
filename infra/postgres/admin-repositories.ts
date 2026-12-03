@@ -8,6 +8,7 @@ import type {
   AdminOrderFilters,
   AdminOrderPage,
   AdminOrderReadRepository,
+  AdminOrderSummary,
   AdminRole,
   AdminStaffDetail,
   AdminStaffMutationResult,
@@ -919,6 +920,16 @@ export class PostgresAdminOrderReadRepository implements AdminOrderReadRepositor
           }
         : {}),
     };
+  }
+
+  public async findSummary(
+    targetOrderId: OrderId,
+  ): Promise<AdminOrderSummary | null> {
+    const result = await this.database.query<OrderSummaryRow>(
+      `${summarySelect} WHERE orders.id = $1::uuid`,
+      [targetOrderId],
+    );
+    return result.rows[0] ? mapOrderSummary(result.rows[0]) : null;
   }
 
   public async findDetail(

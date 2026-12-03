@@ -365,6 +365,7 @@ export interface AdminOrderReadRepository {
     readonly sort: "NEWEST" | "OLDEST";
   }): Promise<AdminOrderPage>;
   findDetail(targetOrderId: OrderId): Promise<AdminOrderDetail | null>;
+  findSummary(targetOrderId: OrderId): Promise<AdminOrderSummary | null>;
 }
 
 export interface AdminOrderQuery {
@@ -560,6 +561,33 @@ export class AdminOrderService {
       parsedOrderId,
     );
     return detail;
+  }
+
+  public async fraudOrderContext(
+    principal: AdminPrincipal,
+    targetOrderId: string,
+    requestCorrelationId: CorrelationId,
+  ): Promise<AdminOrderSummary | null> {
+    await this.requireCapability(
+      principal,
+      "FRAUD_REVIEW_VIEW",
+      requestCorrelationId,
+    );
+    await this.requireCapability(principal, "ORDER_VIEW", requestCorrelationId);
+    const parsedOrderId = parseOrderId(targetOrderId);
+    const summary = await this.repository.findSummary(parsedOrderId);
+    await this.auditRead(
+      principal,
+      requestCorrelationId,
+      "ADMIN_FRAUD_ORDER_CONTEXT_VIEWED",
+      { found: summary !== null },
+      summary ? "SUCCEEDED" : "DENIED",
+      summary
+        ? "ADMIN_FRAUD_ORDER_CONTEXT_VIEWED"
+        : "ADMIN_RESOURCE_UNAVAILABLE",
+      parsedOrderId,
+    );
+    return summary;
   }
 
   public async requestProductKeyReveal(

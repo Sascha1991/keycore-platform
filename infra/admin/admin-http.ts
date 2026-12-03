@@ -7,6 +7,7 @@ import type {
   AdminOrderDetail,
   AdminOrderListResult,
   AdminOrderService,
+  AdminOrderSummary,
   AdminPrincipal,
   AdminStaffDetail,
   AdminStaffService,
@@ -24,6 +25,9 @@ import type {
   AdminSupportActor,
   AdminSupportCaseDetail,
   AdminFraudReviewSummary,
+  AdminFraudReviewDetail,
+  AdminFraudReviewMetrics,
+  AdminFraudReviewDay,
   AdminOperationsControlSummary,
   AdminFinanceCurrencySummary,
   AdminOperationsListResult,
@@ -68,6 +72,7 @@ import {
   adminAuditOutcomeLabel,
   adminCapabilityLabel,
   adminEntityTypeLabel,
+  adminFraudReasonLabels,
   adminOrderStatuses,
   adminProductLifecycleLabel,
   adminProductPlatformLabel,
@@ -198,6 +203,11 @@ export class AdminHttpController {
       }
       if (request.method === "GET" && request.path === "/admin/fraud")
         return await this.fraudList(principal, request);
+      const fraudDetailMatch = /^\/admin\/fraud\/([0-9a-f-]{36})$/iu.exec(
+        request.path,
+      );
+      if (request.method === "GET" && fraudDetailMatch?.[1])
+        return await this.fraudDetail(principal, fraudDetailMatch[1]);
       if (request.method === "GET" && request.path === "/admin/finance")
         return await this.finance(principal);
       if (request.method === "GET" && request.path === "/admin/reports")
@@ -627,7 +637,13 @@ export class AdminHttpController {
                 `<li>${icon("package")}<span><strong>${escapeHtml(product.productTitle)}</strong><small>Verkaufte Einheiten, letzte 30 Tage</small></span><b>${product.purchasedQuantity}</b></li>`,
             )
             .join("")}</ol>`;
-    const attention = result.attentionOrders + result.failedOrders;
+    const fraud =
+      this.operations && hasAdminCapability(principal, "FRAUD_REVIEW_VIEW")
+        ? await this.operations.fraudReviewMetrics(principal)
+        : null;
+    const openFraud = fraud?.open ?? 0;
+    const hasActionItems =
+      openFraud > 0 || result.attentionOrders > 0 || result.failedOrders > 0;
     return this.render(
       200,
       `
@@ -642,7 +658,7 @@ export class AdminHttpController {
       </div>
       <section class="content-section order-status-panel"><div class="section-heading"><h2>Operative Bestellzustände</h2><span>Gleiche Definition wie Schnellfilter</span></div><div class="status-overview"><a href="/admin/orders"><strong>${result.totalOrders}</strong><span>Bestellungen gesamt</span></a><a href="/admin/orders?view=PROCESSING"><strong>${result.processingOrders}</strong><span>${icon("clock")} In Bearbeitung</span></a><a href="/admin/orders?view=ATTENTION"><strong>${result.attentionOrders}</strong><span>${icon("alert")} Aufmerksamkeit</span></a><a href="/admin/orders?view=FAILED"><strong>${result.failedOrders}</strong><span>${icon("failure")} Fehlgeschlagen</span></a></div></section>
       <div class="dashboard-lower-grid">
-        <section class="content-section dashboard-action-panel"><div class="section-heading"><h2>Handlungsbedarf</h2><a href="/admin/notifications">Alle anzeigen</a></div>${attention === 0 ? emptyState("Kein aktueller Handlungsbedarf", "Es liegen keine risikobedingten oder fehlgeschlagenen Bestellungen vor.") : `<ul class="action-list">${result.attentionOrders > 0 ? `<li>${icon("alert")}<span><strong>Manuelle Prüfung</strong><small>${result.attentionOrders} Bestellung(en) benötigen Aufmerksamkeit.</small></span><a href="/admin/orders?view=ATTENTION">Öffnen ${icon("arrow")}</a></li>` : ""}${result.failedOrders > 0 ? `<li>${icon("failure")}<span><strong>Fehlgeschlagene Bestellungen</strong><small>${result.failedOrders} Vorgang/Vorgänge sind terminal fehlgeschlagen.</small></span><a href="/admin/orders?view=FAILED">Öffnen ${icon("arrow")}</a></li>` : ""}</ul>`}</section>
+        <section class="content-section dashboard-action-panel"><div class="section-heading"><h2>Handlungsbedarf</h2><a href="/admin/notifications">Alle anzeigen</a></div>${!hasActionItems ? emptyState("Kein aktueller Handlungsbedarf", "Es liegen keine offenen Hinweise in dieser Übersicht vor.") : `<ul class="action-list">${openFraud > 0 ? `<li>${icon("shield")}<span><strong>Offene Betrugsprüfungen</strong><small>${formatCount(openFraud)} ${openFraud === 1 ? "offener Prüffall" : "offene Prüffälle"}</small></span><a href="/admin/fraud?status=OPEN&amp;panel=closed">Prüfliste öffnen ${icon("arrow")}</a></li>` : ""}${result.attentionOrders > 0 ? `<li>${icon("alert")}<span><strong>Bestellungen mit Handlungsbedarf</strong><small>${result.attentionOrders} Bestellung(en) benötigen Aufmerksamkeit.</small></span><a href="/admin/orders?view=ATTENTION">Öffnen ${icon("arrow")}</a></li>` : ""}${result.failedOrders > 0 ? `<li>${icon("failure")}<span><strong>Fehlgeschlagene Bestellungen</strong><small>${result.failedOrders} Vorgang/Vorgänge sind terminal fehlgeschlagen.</small></span><a href="/admin/orders?view=FAILED">Öffnen ${icon("arrow")}</a></li>` : ""}</ul>`}</section>
         <section class="content-section quick-access-panel"><div class="section-heading"><h2>Schnellzugriff</h2></div>${dashboardQuickLinks(principal)}</section>
       </div>
       <section class="content-section orders-section recent-orders"><div class="section-heading"><h2>Letzte Bestellungen</h2><a href="/admin/orders">Alle anzeigen</a></div>${recentOrdersTable(result.recentOrders)}</section>
@@ -1627,7 +1643,41 @@ export class AdminHttpController {
       listQuery(request.query),
       newAdminCorrelationId(),
     );
-    return this.render(200, fraudListContent(result, request.query), principal);
+    return this.render(
+      200,
+      fraudListContent(
+        result,
+        request.query,
+        hasAdminCapability(principal, "ORDER_VIEW"),
+      ),
+      principal,
+    );
+  }
+
+  private async fraudDetail(
+    principal: AdminPrincipal,
+    reviewId: string,
+  ): Promise<AdminHttpResponse> {
+    const correlationId = newAdminCorrelationId();
+    const detail = await this.requireOperations().fraudReviewDetail(
+      principal,
+      reviewId,
+      correlationId,
+    );
+    if (!detail) throw new AdminAccessError("ADMIN_RESOURCE_UNAVAILABLE");
+    const canViewOrder = hasAdminCapability(principal, "ORDER_VIEW");
+    const order = canViewOrder
+      ? await this.orders.fraudOrderContext(
+          principal,
+          detail.review.orderId,
+          correlationId,
+        )
+      : null;
+    return this.render(
+      200,
+      fraudDetailContent(detail, order, canViewOrder),
+      principal,
+    );
   }
 
   private async finance(principal: AdminPrincipal): Promise<AdminHttpResponse> {
@@ -2019,7 +2069,7 @@ const page = (
   additionalHeaders: Readonly<Record<string, string>> = {},
   csrfSecret?: string,
 ): AdminHttpResponse => ({
-  body: `<!doctype html><html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>KeyRaNo Admin</title><link rel="stylesheet" href="/admin/assets/admin.css?v=1.1.13"></head><body>${principal ? shell(content, principal, requiredSecret(csrfSecret)) : `<main class="standalone">${content}</main>`}</body></html>`,
+  body: `<!doctype html><html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>KeyRaNo Admin</title><link rel="stylesheet" href="/admin/assets/admin.css?v=1.1.16"></head><body>${principal ? shell(content, principal, requiredSecret(csrfSecret)) : `<main class="standalone">${content}</main>`}</body></html>`,
   headers: securityHeaders(additionalHeaders),
   statusCode,
 });
@@ -2104,6 +2154,7 @@ type AdminIconName =
   | "calendar"
   | "cart"
   | "chart"
+  | "check"
   | "clock"
   | "database"
   | "euro"
@@ -2153,6 +2204,7 @@ const iconSprite = (): string => `<svg class="icon-sprite" aria-hidden="true">
   <symbol id="icon-alert" viewBox="0 0 24 24"><path d="m12 3 10 18H2L12 3Z"/><path d="M12 9v5M12 18h.01"/></symbol>
   <symbol id="icon-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v6l4 2"/></symbol>
   <symbol id="icon-failure" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m9 9 6 6M15 9l-6 6"/></symbol>
+  <symbol id="icon-check" viewBox="0 0 24 24"><path d="m5 12 4 4L19 6"/></symbol>
   <symbol id="icon-filter" viewBox="0 0 24 24"><path d="M3 5h18l-7 8v6l-4 2v-8L3 5Z"/></symbol>
   <symbol id="icon-search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/></symbol>
   <symbol id="icon-server" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="6" rx="2"/><rect x="3" y="14" width="18" height="6" rx="2"/><path d="M7 7h.01M7 17h.01"/></symbol>
@@ -3647,11 +3699,110 @@ const supportResolutionCodes: readonly SupportCaseResolutionCode[] = [
   "SUPPLIER_REVIEW_REQUIRED",
 ];
 
+const fraudNoVisibleReasons = "Keine anzeigbaren Prüfgründe";
+
 const fraudListContent = (
-  result: AdminOperationsListResult<AdminFraudReviewSummary>,
+  result: AdminOperationsListResult<AdminFraudReviewSummary> & {
+    readonly metrics: AdminFraudReviewMetrics;
+    readonly trend: readonly AdminFraudReviewDay[];
+  },
   query: URLSearchParams,
-): string =>
-  `${listActionBar("Betrugsprüfung", "Manuelle Risikoprüfungen mit strikt getrennten operativen Zuständen.", "/admin/fraud", query, "Prüfungs- oder Bestell-ID", "Prüfregeln")}<section class="metric-grid" aria-label="Risikokennzahlen">${metric("Prüfungen", result.items.length, { icon: "RP", detail: "Aktuelle Ergebnisse" })}${metric("Offen", result.items.filter((item) => item.status === "OPEN").length, { icon: "OF", detail: "Blockiert Folgeschritte" })}${metric("Freigegeben", result.items.filter((item) => item.status === "APPROVED").length, { icon: "FR", detail: "In dieser Auswahl" })}${metric("Abgelehnt", result.items.filter((item) => item.status === "REJECTED").length, { icon: "AB", detail: "In dieser Auswahl" })}</section><details class="filter-panel" id="list-filter"${query.has("status") ? " open" : ""}><summary>Detailfilter</summary>${operationalFilter("/admin/fraud", query, "Prüfungs- oder Bestell-ID", ["OPEN", "APPROVED", "REJECTED", "CANCELLED"])}</details><div class="notice notice-warning"><strong>Fail-closed</strong><p>Offene Prüfungen blockieren Beschaffung und Produktschlüsselzugriff. Diese Ansicht legt keine internen Signale gegenüber Kunden offen.</p></div><section class="content-section operations-section flush"><div class="section-heading"><h2>Manuelle Prüfungen</h2><span>${result.items.length} Einträge</span></div>${result.items.length === 0 ? emptyState("Keine Prüfungen gefunden", "Es liegen für diese Auswahl keine manuellen Prüfungen vor.") : `<div class="table-wrap"><table class="operations-table"><thead><tr><th>Prüfung</th><th>Bestellung</th><th>Status</th><th>Gründe</th><th>Geöffnet</th><th>Abgeschlossen</th></tr></thead><tbody>${result.items.map((item) => `<tr><td data-label="Prüfung" class="table-reference">${escapeHtml(item.reviewId)}</td><td data-label="Bestellung"><a href="/admin/orders/${encodeURIComponent(item.orderId)}">${escapeHtml(item.orderId)}</a></td><td data-label="Status"><span class="status status-${item.status.toLowerCase()}">${escapeHtml(operationalLabel(item.status))}</span></td><td data-label="Gründe">${escapeHtml(item.reasonCodes.map(adminAuditCodeLabel).join(", "))}</td><td data-label="Geöffnet">${escapeHtml(formatDate(item.openedAt))}</td><td data-label="Abgeschlossen">${item.resolvedAt ? escapeHtml(formatDate(item.resolvedAt)) : "Offen"}</td></tr>`).join("")}</tbody></table></div>`}${operationalPagination(result, query, "/admin/fraud")}</section>`;
+  canViewOrder: boolean,
+): string => {
+  const path = "/admin/fraud";
+  const search = query.get("search") ?? "";
+  const status = query.get("status") ?? "";
+  const panelOpen =
+    query.get("panel") === "filters" || (!!status && !query.has("panel"));
+  const filterQuery = new URLSearchParams(query);
+  filterQuery.set("panel", panelOpen ? "closed" : "filters");
+  const actions = `<form class="page-search fraud-search" method="get" action="${path}"><label for="fraud-search">Betrugsprüfung durchsuchen</label>${status ? `<input type="hidden" name="status" value="${escapeHtml(status)}">` : ""}<span class="search-field">${icon("search")}<input type="search" id="fraud-search" name="search" maxlength="254" placeholder="Prüfungs- oder Bestell-ID" value="${escapeHtml(search)}"></span><button class="button-quiet" type="submit">Suchen</button></form><a class="button-quiet filter-trigger${status ? " is-active" : ""}" href="${path}?${escapeHtml(filterQuery.toString())}#list-filter" aria-controls="list-filter" aria-expanded="${panelOpen}">${icon("filter")} Filter${status ? " <span>aktiv</span>" : ""}</a>`;
+  const quickFilter = (targetStatus?: string): string => {
+    const params = new URLSearchParams();
+    if (search) params.set("search", search);
+    if (targetStatus) {
+      params.set("status", targetStatus);
+      params.set("panel", "closed");
+    }
+    return params.size ? `${path}?${params}` : path;
+  };
+  const statuses = ["OPEN", "APPROVED", "REJECTED", "CANCELLED"];
+  const filters = `<details class="filter-panel fraud-filter-panel" id="list-filter"${panelOpen ? " open" : ""}><summary>${icon("filter")} Detailfilter</summary><form class="filter-bar compact-filter" action="${path}" method="get">${search ? `<input type="hidden" name="search" value="${escapeHtml(search)}">` : ""}<label>Status<select name="status"><option value="">Alle Status</option>${statuses.map((value) => `<option value="${value}"${status === value ? " selected" : ""}>${escapeHtml(operationalLabel(value))}</option>`).join("")}</select></label><button type="submit">Filtern</button><a class="reset-link" href="${path}">Filter zurücksetzen</a></form></details>`;
+  const rows = result.items.length
+    ? result.items
+        .map(
+          (item) =>
+            `<tr><td data-label="Prüfung" class="table-reference"><a href="${path}/${encodeURIComponent(item.reviewId)}">${escapeHtml(item.reviewId)}</a></td><td data-label="Bestellung">${fraudOrderReference(item.orderId, canViewOrder)}</td><td data-label="Status"><span class="status status-${escapeHtml(item.status.toLowerCase())}">${escapeHtml(operationalLabel(item.status))}</span></td><td data-label="Gründe">${escapeHtml(adminFraudReasonLabels(item.reasonCodes).join(", ") || fraudNoVisibleReasons)}</td><td data-label="Geöffnet">${escapeHtml(formatDate(item.openedAt))}</td><td data-label="Abgeschlossen">${item.resolvedAt ? escapeHtml(formatDate(item.resolvedAt)) : "Offen"}</td></tr>`,
+        )
+        .join("")
+    : `<tr class="fraud-empty-row"><td colspan="6"><div class="fraud-empty-state">${icon("shield")}<div><strong>${search || status ? "Keine passenden Prüfungen" : "Aktuell liegen keine manuellen Prüfungen vor."}</strong>${search || status ? `<p><a href="${path}">Filter zurücksetzen</a></p>` : ""}</div></div></td></tr>`;
+  return `<div class="fraud-workspace">${pageActionBar("Betrugsprüfung", "Manuelle Risikoprüfungen und ihre Entscheidungen im Überblick.", actions)}<section class="metric-grid fraud-metrics" aria-label="Risikokennzahlen">${metric("Prüfungen", result.metrics.total, { iconName: "shield", detail: "Gesamtbestand", href: quickFilter(), selected: !status })}${metric("Offen", result.metrics.open, { iconName: "clock", detail: "Gesamtbestand", href: quickFilter("OPEN"), selected: status === "OPEN" })}${metric("Freigegeben", result.metrics.approved, { iconName: "check", detail: "Gesamtbestand", href: quickFilter("APPROVED"), selected: status === "APPROVED" })}${metric("Abgelehnt", result.metrics.rejected, { iconName: "failure", detail: "Gesamtbestand", href: quickFilter("REJECTED"), selected: status === "REJECTED" })}</section>${filters}<p class="fraud-review-notice">${icon("shield")}<span>Offene Prüfungen blockieren Beschaffung und Produktschlüsselzugriff.</span></p><section class="content-section operations-section flush"><div class="section-heading"><h2>Manuelle Prüfungen</h2><span>${result.items.length} auf dieser Seite</span></div><div class="table-wrap"><table class="operations-table fraud-table"><thead><tr><th scope="col">Prüfung</th><th scope="col">Bestellung</th><th scope="col">Status</th><th scope="col">Gründe</th><th scope="col">Geöffnet</th><th scope="col">Abgeschlossen</th></tr></thead><tbody>${rows}</tbody></table></div>${operationalPagination(result, query, path)}</section>${fraudStatisticsContent(result.metrics)}${fraudTrendContent(result.trend)}</div>`;
+};
+
+const fraudTrendContent = (days: readonly AdminFraudReviewDay[]): string => {
+  const first = days[0]?.date;
+  const last = days.at(-1)?.date;
+  const label = (day: string): string =>
+    formatDateOnly(new Date(`${day}T12:00:00Z`));
+  const range =
+    first && last
+      ? `${label(first)} bis ${label(last)}`
+      : "Letzte 14 Kalendertage";
+  const rows = days
+    .map(
+      (day) =>
+        `<tr><th scope="row"><time datetime="${escapeHtml(day.date)}">${escapeHtml(label(day.date))}</time></th><td>${day.opened.toLocaleString("de-DE")}</td><td>${day.approved.toLocaleString("de-DE")}</td><td>${day.rejected.toLocaleString("de-DE")}</td></tr>`,
+    )
+    .join("");
+  return `<section class="content-section" aria-labelledby="fraud-trend-title"><div class="section-heading"><h2 id="fraud-trend-title">Prüfverlauf</h2></div><p class="muted" id="fraud-trend-period">${escapeHtml(range)} · Berliner Zeit · heute bis jetzt</p>${days.some((day) => day.opened || day.approved || day.rejected) ? `<div class="table-wrap"><table class="fraud-trend-table" aria-labelledby="fraud-trend-title" aria-describedby="fraud-trend-period"><thead><tr><th scope="col">Datum</th><th scope="col">Neu</th><th scope="col">Freigaben</th><th scope="col">Ablehnungen</th></tr></thead><tbody>${rows}</tbody></table></div>` : "<p>Keine neuen Prüfungen, Freigaben oder Ablehnungen im Zeitraum.</p>"}</section>`;
+};
+
+const fraudStatisticsContent = (metrics: AdminFraudReviewMetrics): string => {
+  const count = (value: number) => value.toLocaleString("de-DE");
+  const average =
+    metrics.averageDecisionSeconds === null
+      ? "Keine auswertbaren Entscheidungen"
+      : formatFraudDuration(metrics.averageDecisionSeconds * 1_000);
+  const oldest = metrics.oldestOpenAt
+    ? formatDate(metrics.oldestOpenAt)
+    : "Keine offenen Prüfungen";
+  return `<section class="content-section" aria-labelledby="fraud-statistics-title"><div class="section-heading"><h2 id="fraud-statistics-title">Prüfstatistik</h2><span>Gesamtbestand</span></div><div class="detail-grid"><div><h3>Statusverteilung</h3>${detailRow("Offen", count(metrics.open))}${detailRow("Freigegeben", count(metrics.approved))}${detailRow("Abgelehnt", count(metrics.rejected))}${detailRow(operationalLabel("CANCELLED"), count(metrics.cancelled))}</div><div><h3>Prüfzeiten</h3>${detailRow("Ältester offener Fall seit", oldest)}${detailRow("Ø Entscheidungszeit", average)}${detailRow("Ausgewertete Freigaben und Ablehnungen", count(metrics.decisionSampleSize))}</div></div></section>`;
+};
+
+const fraudOrderReference = (orderId: string, canViewOrder: boolean): string =>
+  canViewOrder
+    ? `<a href="/admin/orders/${encodeURIComponent(orderId)}">${escapeHtml(orderId)}</a>`
+    : escapeHtml(orderId);
+
+const formatFraudDuration = (elapsed: number): string => {
+  if (!Number.isFinite(elapsed) || elapsed < 0) return "Nicht verfügbar";
+  const minutes = Math.floor(elapsed / 60_000);
+  if (minutes === 0) return "Unter 1 Min.";
+  const days = Math.floor(minutes / 1_440);
+  const hours = Math.floor(minutes / 60) % 24;
+  const remainder = minutes % 60;
+  if (days) return hours ? `${days} T. ${hours} Std.` : `${days} T.`;
+  if (hours)
+    return remainder ? `${hours} Std. ${remainder} Min.` : `${hours} Std.`;
+  return `${minutes} Min.`;
+};
+
+const fraudDetailContent = (
+  { review, history }: AdminFraudReviewDetail,
+  order: AdminOrderSummary | null,
+  canViewOrder: boolean,
+): string => {
+  const reasons = adminFraudReasonLabels(review.reasonCodes);
+  const endMs =
+    review.status === "OPEN" ? Date.now() : review.resolvedAt?.getTime();
+  const duration = formatFraudDuration(
+    (endMs ?? Number.NaN) - review.openedAt.getTime(),
+  );
+  const orderContext = order
+    ? `<dl><dt>Bestellnummer</dt><dd><a href="/admin/orders/${encodeURIComponent(order.orderId)}">${escapeHtml(order.operatorReference)}</a></dd></dl>${detailRow("Produkt", order.productTitle)}${detailRow("Menge", String(order.quantity))}${detailRow("Betrag", formatMinor(order.amountMinor, order.currency))}${detailRow("Zahlung", adminStatusLabel(order.paymentStatus))}${detailRow("Bestellstatus", adminStatusLabel(order.status))}${detailRow("Kontakt-E-Mail", order.customerEmail ?? "Nicht verfügbar")}`
+    : `${detailRow("Bestell-ID", review.orderId)}${canViewOrder ? "<p>Bestelldaten sind nicht verfügbar.</p>" : ""}`;
+  return `${pageActionBar("Betrugsprüfung im Detail", "", '<a class="button-quiet" href="/admin/fraud">Zurück zu den Prüfungen</a>')}<section class="state-strip fraud-detail-state" aria-label="Prüfstatus">${stateItem("Prüfstatus", review.status)}<div><span>Geöffnet</span><strong>${escapeHtml(formatDate(review.openedAt))}</strong><small>${review.status === "OPEN" ? "Wartezeit" : "Prüfdauer"}: ${escapeHtml(duration)}</small></div><div><span>Abgeschlossen</span><strong>${review.resolvedAt ? escapeHtml(formatDate(review.resolvedAt)) : "Noch nicht abgeschlossen"}</strong></div></section>${review.status === "OPEN" ? `<p class="fraud-review-notice">${icon("shield")}<span>Die offene Prüfung blockiert Beschaffung und Produktschlüsselzugriff.</span></p>` : ""}<section class="detail-grid"><article><h2>Prüffall</h2>${detailRow("Prüfungs-ID", review.reviewId)}<h3>Prüfgründe</h3>${reasons.length ? `<ul>${reasons.map((reason) => `<li>${escapeHtml(reason)}</li>`).join("")}</ul>` : `<p>${fraudNoVisibleReasons}</p>`}</article><article><h2>Bestellung</h2>${orderContext}</article></section><section class="content-section" aria-labelledby="fraud-history-title"><div class="section-heading"><h2 id="fraud-history-title">Weitere abgeschlossene Prüfungen</h2>${history.length ? "<span>Bis zu 10 Fälle</span>" : ""}</div>${history.length ? `<ol class="timeline">${history.map((entry) => `<li><strong>${escapeHtml(operationalLabel(entry.status))}</strong><span>${escapeHtml(formatDate(entry.resolvedAt))} · <a href="/admin/fraud/${encodeURIComponent(entry.reviewId)}" aria-label="Prüffall ${escapeHtml(entry.reviewId)} öffnen">${escapeHtml(shortIdentifier(entry.reviewId))}</a></span></li>`).join("")}</ol>` : "<p>Für diese Bestellung sind keine weiteren abgeschlossenen Prüfungen verfügbar.</p>"}</section>`;
+};
 
 const financeContent = (
   rows: readonly AdminFinanceCurrencySummary[],
