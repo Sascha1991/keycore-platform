@@ -404,6 +404,28 @@ audit record commit together. The action does not change the order, start a
 checkout, contact a provider or grant product-key access. No Human-UAT result
 or production approval follows from the automated tests.
 
+## Category 09 Finance
+
+The Finance workspace separates captured payments from refunds in a responsive
+KPI row, a payment summary by currency, and a dedicated refund panel.
+The default all-time snapshot preserves the existing captured-payment
+contract; Dashboard and Reports keep their existing metric scope.
+
+Bounded periods (up to 92 Berlin calendar days) count the first persisted
+KeyCore transition per order and financial event type, not order creation,
+current status, or the last update. A capture is attributed to its own date,
+even if the order is refunded later. Full refunds use the full order amount;
+partial refunds are counted without guessing their amount. Legacy orders
+without matching transitions remain in the all-time snapshot only. The period
+drives the KPIs, chart, latest 12 events, and the audited daily aggregate CSV.
+The previous comparison is the immediately preceding equal-length span and
+is only shown with data. The CSV omits order IDs, customer data, and provider
+references, and neutralizes spreadsheet formulas.
+
+The workspace does not infer a payment method from the provider, present a
+quoted supplier acquisition amount as settled expense, or claim tax, margin,
+invoice, or accounting completeness.
+
 ## Deployment classification
 
 Migration `037_admin_employee_numbers` reserves employee ID `1001` for the

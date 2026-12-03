@@ -8,6 +8,11 @@ import {
 import { validateAuditEvent, type AuditEvent } from "../domain/audit.js";
 import type { CorrelationId, OrderId } from "../domain/identifiers.js";
 import type { AuditEventPort } from "../ports/core.js";
+import {
+  resolveAdminFinancePeriod,
+  type AdminFinanceDateRange,
+  type AdminFinancePeriodSelection,
+} from "./admin-finance.js";
 import type {
   ChangeOperationsControlResult,
   OperationsCapability,
@@ -370,6 +375,58 @@ export interface AdminFinanceCurrencySummary {
   readonly partiallyRefundedOrders: number;
 }
 
+export interface AdminFinanceDailySummary extends AdminFinanceCurrencySummary {
+  readonly date: string;
+}
+
+export interface AdminFinanceEvent {
+  readonly orderId: string;
+  readonly orderReference: string;
+  readonly kind: (typeof adminCapturedPaymentVolumeStates)[number];
+  readonly occurredAt: Date;
+  readonly currency: string;
+  readonly amountMinor: string | null;
+}
+
+export interface AdminFinanceActivity {
+  readonly daily: readonly AdminFinanceDailySummary[];
+  readonly recent: readonly AdminFinanceEvent[];
+}
+
+export interface AdminFinanceWorkspace {
+  readonly period: AdminFinancePeriodSelection;
+  readonly totals: readonly AdminFinanceCurrencySummary[];
+  readonly activity: AdminFinanceActivity | null;
+  readonly previousTotals: readonly AdminFinanceCurrencySummary[];
+}
+
+const sumFinanceDays = (
+  days: readonly AdminFinanceDailySummary[],
+): readonly AdminFinanceCurrencySummary[] => {
+  const currencies = new Map<string, AdminFinanceCurrencySummary>();
+  for (const row of days) {
+    const current = currencies.get(row.currency);
+    currencies.set(row.currency, {
+      currency: row.currency,
+      capturedAmountMinor: (
+        BigInt(current?.capturedAmountMinor ?? "0") +
+        BigInt(row.capturedAmountMinor)
+      ).toString(),
+      refundedAmountMinor: (
+        BigInt(current?.refundedAmountMinor ?? "0") +
+        BigInt(row.refundedAmountMinor)
+      ).toString(),
+      capturedOrders: (current?.capturedOrders ?? 0) + row.capturedOrders,
+      refundedOrders: (current?.refundedOrders ?? 0) + row.refundedOrders,
+      partiallyRefundedOrders:
+        (current?.partiallyRefundedOrders ?? 0) + row.partiallyRefundedOrders,
+    });
+  }
+  return [...currencies.values()].sort((a, b) =>
+    a.currency.localeCompare(b.currency),
+  );
+};
+
 export interface AdminNotificationItem {
   readonly id: string;
   readonly category: "FRAUD" | "OPERATIONS" | "SUPPORT";
@@ -417,6 +474,7 @@ export interface AdminOperationsRepository {
   ): Promise<readonly AdminFraudReviewHistoryEntry[]>;
   listOperationsControls(): Promise<readonly AdminOperationsControlSummary[]>;
   financeSummary(): Promise<readonly AdminFinanceCurrencySummary[]>;
+  financeActivity(range: AdminFinanceDateRange): Promise<AdminFinanceActivity>;
 }
 
 export interface AdminOperationsControlMutationPort {
@@ -937,16 +995,47 @@ export class AdminOperationsService {
   public async finance(
     principal: AdminPrincipal,
     correlationId: CorrelationId,
-  ) {
+    query = new URLSearchParams(),
+  ): Promise<AdminFinanceWorkspace> {
     this.require(principal, "FINANCE_VIEW");
-    const result = await this.repository.financeSummary();
+    const period = resolveAdminFinancePeriod(query, this.now());
+    const [activity, previous] = await Promise.all([
+      period.range ? this.repository.financeActivity(period.range) : null,
+      period.previous ? this.repository.financeActivity(period.previous) : null,
+    ]);
+    const totals = activity
+      ? sumFinanceDays(activity.daily)
+      : await this.repository.financeSummary();
     await this.auditRead(
       principal,
       correlationId,
       "ADMIN_FINANCE_VIEWED",
-      result.length,
+      totals.length,
     );
-    return result;
+    return {
+      period,
+      totals,
+      activity,
+      previousTotals: previous ? sumFinanceDays(previous.daily) : [],
+    };
+  }
+
+  public async exportFinance(
+    principal: AdminPrincipal,
+    correlationId: CorrelationId,
+    query: URLSearchParams,
+  ): Promise<readonly AdminFinanceDailySummary[]> {
+    this.require(principal, "FINANCE_VIEW");
+    const { range } = resolveAdminFinancePeriod(query, this.now());
+    if (!range) throw new AdminAccessError("ADMIN_INPUT_INVALID");
+    const result = await this.repository.financeActivity(range);
+    await this.auditRead(
+      principal,
+      correlationId,
+      "ADMIN_FINANCE_EXPORTED",
+      result.daily.length,
+    );
+    return result.daily;
   }
 
   public async reports(

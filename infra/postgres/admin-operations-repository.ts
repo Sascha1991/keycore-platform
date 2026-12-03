@@ -3,6 +3,10 @@ import type {
   AdminCustomerRepositoryListInput,
   AdminCustomerSort,
   AdminFinanceCurrencySummary,
+  AdminFinanceActivity,
+  AdminFinanceDateRange,
+  AdminFinanceDailySummary,
+  AdminFinanceEvent,
   AdminFraudReviewDay,
   AdminFraudReviewHistoryEntry,
   AdminFraudReviewMetrics,
@@ -1106,6 +1110,67 @@ export class PostgresAdminOperationsRepository implements AdminOperationsReposit
       refundedAmountMinor: row.refunded_amount_minor,
       refundedOrders: Number(row.refunded_orders),
     }));
+  }
+
+  public async financeActivity(
+    range: AdminFinanceDateRange,
+  ): Promise<AdminFinanceActivity> {
+    const result = await this.database.query<{
+      readonly daily: readonly AdminFinanceDailySummary[];
+      readonly recent: readonly (Omit<AdminFinanceEvent, "occurredAt"> & {
+        readonly occurredAt: string;
+      })[];
+    }>(
+      `
+      WITH events AS MATERIALIZED (
+        SELECT h.id AS event_id, h.occurred_at, h.to_payment_status AS kind,
+          (h.occurred_at AT TIME ZONE 'Europe/Berlin')::date AS event_day,
+          o.id::text AS order_id, o.operator_reference, o.currency,
+          CASE WHEN h.to_payment_status <> 'PARTIALLY_REFUNDED'
+            THEN o.customer_amount_minor
+          END AS amount_minor
+        FROM order_transition_history h
+        JOIN keycore_orders o ON o.id = h.order_id
+        WHERE h.occurred_at >= ($1::date::timestamp AT TIME ZONE 'Europe/Berlin')
+          AND h.occurred_at < (($2::date + 1)::timestamp AT TIME ZONE 'Europe/Berlin')
+          AND h.to_payment_status = ANY($3::text[])
+          AND h.from_payment_status IS DISTINCT FROM h.to_payment_status
+          AND NOT EXISTS (
+            SELECT 1 FROM order_transition_history prior
+            WHERE prior.order_id = h.order_id
+              AND prior.to_payment_status = h.to_payment_status
+              AND prior.from_payment_status IS DISTINCT FROM prior.to_payment_status
+              AND (prior.occurred_at, prior.id) < (h.occurred_at, h.id)
+          )
+      ), daily AS (
+        SELECT to_char(event_day, 'YYYY-MM-DD') AS date, currency,
+          coalesce(sum(amount_minor) FILTER (WHERE kind = 'CAPTURED'), 0)::text AS "capturedAmountMinor",
+          count(*) FILTER (WHERE kind = 'CAPTURED')::int AS "capturedOrders",
+          coalesce(sum(amount_minor) FILTER (WHERE kind = 'REFUNDED'), 0)::text AS "refundedAmountMinor",
+          count(*) FILTER (WHERE kind = 'REFUNDED')::int AS "refundedOrders",
+          count(*) FILTER (WHERE kind = 'PARTIALLY_REFUNDED')::int AS "partiallyRefundedOrders"
+        FROM events GROUP BY event_day, currency
+      ), recent AS (
+        SELECT order_id AS "orderId", operator_reference AS "orderReference",
+          kind, currency, occurred_at AS "occurredAt", amount_minor::text AS "amountMinor",
+          event_id
+        FROM events ORDER BY occurred_at DESC, event_id DESC LIMIT 12
+      )
+      SELECT
+        coalesce((SELECT jsonb_agg(to_jsonb(daily) ORDER BY date, currency) FROM daily), '[]'::jsonb) AS daily,
+        coalesce((SELECT jsonb_agg(to_jsonb(recent) - 'event_id' ORDER BY "occurredAt" DESC, event_id DESC) FROM recent), '[]'::jsonb) AS recent
+      `,
+      [range.from, range.to, adminCapturedPaymentVolumeStates],
+    );
+    const row = result.rows[0];
+    if (!row) throw new Error("Missing finance activity aggregates");
+    return {
+      daily: row.daily,
+      recent: row.recent.map((event) => ({
+        ...event,
+        occurredAt: new Date(event.occurredAt),
+      })),
+    };
   }
 }
 

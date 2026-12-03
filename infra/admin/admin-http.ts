@@ -30,6 +30,9 @@ import type {
   AdminFraudReviewDay,
   AdminOperationsControlSummary,
   AdminFinanceCurrencySummary,
+  AdminFinanceDailySummary,
+  AdminFinanceDateRange,
+  AdminFinanceWorkspace,
   AdminOperationsListResult,
   AdminCustomerListResult,
   AdminProductDetail,
@@ -52,6 +55,7 @@ import {
   AdminAccessError,
   AdminSupplierConflictError,
   adminCapabilities,
+  adminFinanceDays,
   adminProductLifecycleValues,
   adminProductPlatformValues,
   adminRoles,
@@ -232,7 +236,9 @@ export class AdminHttpController {
         );
       }
       if (request.method === "GET" && request.path === "/admin/finance")
-        return await this.finance(principal);
+        return await this.finance(principal, request.query);
+      if (request.method === "GET" && request.path === "/admin/finance/export")
+        return await this.financeExport(principal, request.query);
       if (request.method === "GET" && request.path === "/admin/reports")
         return await this.reports(principal);
       if (request.method === "GET" && request.path === "/admin/settings")
@@ -1763,12 +1769,45 @@ export class AdminHttpController {
     );
   }
 
-  private async finance(principal: AdminPrincipal): Promise<AdminHttpResponse> {
+  private async finance(
+    principal: AdminPrincipal,
+    query: URLSearchParams,
+  ): Promise<AdminHttpResponse> {
     const result = await this.requireOperations().finance(
       principal,
       newAdminCorrelationId(),
+      query,
     );
-    return this.render(200, financeContent(result, false), principal);
+    return this.render(
+      200,
+      financeWorkspaceContent(
+        result,
+        hasAdminCapability(principal, "ORDER_VIEW"),
+      ),
+      principal,
+    );
+  }
+
+  private async financeExport(
+    principal: AdminPrincipal,
+    query: URLSearchParams,
+  ): Promise<AdminHttpResponse> {
+    const daily = await this.requireOperations().exportFinance(
+      principal,
+      newAdminCorrelationId(),
+      query,
+    );
+    return {
+      statusCode: 200,
+      headers: {
+        "Content-Type": "text/csv; charset=utf-8",
+        "Content-Disposition":
+          'attachment; filename="keycore-finanzaktivitaet.csv"',
+        "X-Content-Type-Options": "nosniff",
+        "Cache-Control": "no-store",
+      },
+      body: financeCsv(daily),
+    };
   }
 
   private async reports(principal: AdminPrincipal): Promise<AdminHttpResponse> {
@@ -2152,7 +2191,7 @@ const page = (
   additionalHeaders: Readonly<Record<string, string>> = {},
   csrfSecret?: string,
 ): AdminHttpResponse => ({
-  body: `<!doctype html><html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>KeyRaNo Admin</title><link rel="stylesheet" href="/admin/assets/admin.css?v=1.1.17"></head><body>${principal ? shell(content, principal, requiredSecret(csrfSecret)) : `<main class="standalone">${content}</main>`}</body></html>`,
+  body: `<!doctype html><html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>KeyRaNo Admin</title><link rel="stylesheet" href="/admin/assets/admin.css?v=1.1.19"></head><body>${principal ? shell(content, principal, requiredSecret(csrfSecret)) : `<main class="standalone">${content}</main>`}</body></html>`,
   headers: securityHeaders(additionalHeaders),
   statusCode,
 });
@@ -3893,6 +3932,218 @@ const fraudDetailContent = (
     ? `<dl><dt>Bestellnummer</dt><dd><a href="/admin/orders/${encodeURIComponent(order.orderId)}">${escapeHtml(order.operatorReference)}</a></dd></dl>${detailRow("Produkt", order.productTitle)}${detailRow("Menge", String(order.quantity))}${detailRow("Betrag", formatMinor(order.amountMinor, order.currency))}${detailRow("Zahlung", adminStatusLabel(order.paymentStatus))}${detailRow("Bestellstatus", adminStatusLabel(order.status))}${detailRow("Kontakt-E-Mail", order.customerEmail ?? "Nicht verfügbar")}`
     : `${detailRow("Bestellnummer", review.orderReference)}${canViewOrder ? "<p>Bestelldaten sind nicht verfügbar.</p>" : ""}`;
   return `${pageActionBar("Betrugsprüfung im Detail", "", '<a class="button-quiet" href="/admin/fraud">Zurück zu den Prüfungen</a>')}<section class="state-strip fraud-detail-state" aria-label="Prüfstatus">${stateItem("Prüfstatus", review.status)}<div><span>Geöffnet</span><strong>${escapeHtml(formatDate(review.openedAt))}</strong><small>${review.status === "OPEN" ? "Wartezeit" : "Prüfdauer"}: ${escapeHtml(duration)}</small></div><div><span>Abgeschlossen</span><strong>${review.resolvedAt ? escapeHtml(formatDate(review.resolvedAt)) : "Noch nicht abgeschlossen"}</strong></div></section>${review.status === "OPEN" ? `<p class="fraud-review-notice">${icon("shield")}<span>Die offene Prüfung blockiert Beschaffung und Produktschlüsselzugriff.</span></p>` : ""}<section class="detail-grid"><article><h2>Prüffall</h2>${detailRow("Prüfungs-ID", review.reviewId)}<h3>Prüfgründe</h3>${reasons.length ? `<ul>${reasons.map((reason) => `<li>${escapeHtml(reason)}</li>`).join("")}</ul>` : `<p>${fraudNoVisibleReasons}</p>`}</article><article><h2>Bestellung</h2>${orderContext}</article></section>${decisionForm}<section class="content-section" aria-labelledby="fraud-history-title"><div class="section-heading"><h2 id="fraud-history-title">Weitere abgeschlossene Prüfungen</h2>${history.length ? "<span>Bis zu 10 Fälle</span>" : ""}</div>${history.length ? `<ol class="timeline">${history.map((entry) => `<li><strong>${escapeHtml(operationalLabel(entry.status))}</strong><span>${escapeHtml(formatDate(entry.resolvedAt))} · <a href="/admin/fraud/${encodeURIComponent(entry.reviewId)}" aria-label="Prüffall ${escapeHtml(entry.reviewId)} öffnen">${escapeHtml(shortIdentifier(entry.reviewId))}</a></span></li>`).join("")}</ol>` : "<p>Für diese Bestellung sind keine weiteren abgeschlossenen Prüfungen verfügbar.</p>"}</section>`;
+};
+
+const financeWorkspaceContent = (
+  workspace: AdminFinanceWorkspace,
+  canViewOrder: boolean,
+): string => {
+  const { totals: rows, period, activity, previousTotals } = workspace;
+  const cards = (row?: AdminFinanceCurrencySummary): string => {
+    const label = (name: string) => (row ? `${name} (${row.currency})` : name);
+    return [
+      metric(
+        label("Erfasstes Zahlungsvolumen"),
+        row
+          ? formatMinor(row.capturedAmountMinor, row.currency)
+          : "Nicht verfügbar",
+        { iconName: "euro", detail: "Vor Abzug von Erstattungen" },
+      ),
+      metric(
+        label("Erfasste Zahlungen"),
+        row ? formatCount(row.capturedOrders) : "Nicht verfügbar",
+        { iconName: "check", detail: "Bestellungen mit erfasster Zahlung" },
+      ),
+      metric(
+        label("Vollständig erstattetes Volumen"),
+        row
+          ? formatMinor(row.refundedAmountMinor, row.currency)
+          : "Nicht verfügbar",
+        {
+          iconName: "refresh",
+          detail: "Bestellwert vollständig erstatteter Vorgänge",
+        },
+      ),
+      metric(
+        label("Vollständig erstattete Bestellungen"),
+        row ? formatCount(row.refundedOrders) : "Nicht verfügbar",
+        {
+          iconName: "file",
+          detail: "Bestellungen mit vollständiger Erstattung",
+        },
+      ),
+    ].join("");
+  };
+  const kpis = rows.length
+    ? rows
+        .map(
+          (row) =>
+            `<section class="metric-grid finance-metrics" aria-label="Finanzkennzahlen (${escapeHtml(row.currency)})">${cards(row)}</section>`,
+        )
+        .join("")
+    : `<section class="metric-grid finance-metrics" aria-label="Finanzkennzahlen">${cards()}</section>`;
+  const paymentRows = rows
+    .map(
+      (row) =>
+        `<tr><th scope="row">${escapeHtml(row.currency)}</th><td>${escapeHtml(formatMinor(row.capturedAmountMinor, row.currency))}</td><td>${formatCount(row.capturedOrders)}</td></tr>`,
+    )
+    .join("");
+  const refunds = rows
+    .map(
+      (row) =>
+        `<div class="finance-refund-group"><h3>${escapeHtml(row.currency)}</h3><dl><div><dt>Vollständig erstatteter Bestellwert</dt><dd>${escapeHtml(formatMinor(row.refundedAmountMinor, row.currency))}</dd></div><div><dt>Vollständig erstattete Bestellungen</dt><dd>${formatCount(row.refundedOrders)}</dd></div><div><dt>Teilweise erstattete Bestellungen (${escapeHtml(row.currency)})</dt><dd>${formatCount(row.partiallyRefundedOrders)}</dd></div></dl></div>`,
+    )
+    .join("");
+  const heading = pageActionBar(
+    "Finanzen",
+    "Erfasste Zahlungen und Rückerstattungen im Überblick.",
+    financePeriodControls(period),
+  );
+  const periodLabel = period.range
+    ? financeRangeLabel(period.range)
+    : "Gesamtbestand";
+  const paymentTable = rows.length
+    ? `<div class="table-wrap"><table class="finance-totals" aria-label="Erfasste Zahlungen nach Währung"><thead><tr><th scope="col">Währung</th><th scope="col">Erfasstes Volumen</th><th scope="col">Bestellungen</th></tr></thead><tbody>${paymentRows}</tbody></table></div>`
+    : emptyState(
+        "Keine Finanzdaten verfügbar",
+        "Im ausgewählten Umfang liegen keine auswertbaren Zahlungen oder Erstattungen vor.",
+      );
+  const compared =
+    period.previous && previousTotals.length
+      ? `<section class="content-section finance-comparison"><div class="section-heading"><h2>Vorheriger Vergleichszeitraum</h2><span>${escapeHtml(financeRangeLabel(period.previous))}</span></div><div class="detail-grid"><div>${previousTotals.map((row) => detailRow(`Erfasstes Zahlungsvolumen (${row.currency})`, formatMinor(row.capturedAmountMinor, row.currency))).join("")}</div></div></section>`
+      : "";
+  const context = period.range
+    ? "Berliner Kalendertage. Maßgeblich ist der erste gespeicherte KeyCore-Zustandswechsel je Bestellung und Ereignisart. Bestellungen ohne passenden Verlauf sind nicht im Zeitraum enthalten."
+    : "Gesamtsicht ohne Datumsfilter. Das erfasste Zahlungsvolumen enthält auch Zahlungen aus später vollständig oder teilweise erstatteten Bestellungen.";
+  return `<div class="finance-workspace">${heading}${kpis}<div class="finance-layout"><section class="content-section finance-payment-panel" aria-labelledby="finance-payment-title"><div class="section-heading"><h2 id="finance-payment-title">Zahlungsübersicht</h2><span>${escapeHtml(periodLabel)}</span></div>${paymentTable}<div class="finance-trend-placeholder"><h3>Zahlungsverlauf</h3>${financeTrend(workspace)}</div></section><section class="content-section finance-refund-panel" aria-labelledby="finance-refund-title"><div class="section-heading"><h2 id="finance-refund-title">Erstattungen</h2></div>${refunds || emptyState("Keine Daten verfügbar", "Es liegen keine auswertbaren Erstattungszustände vor.")}<p class="module-note">Autoritative Teil-Erstattungsbeträge liegen im Bestellmodell derzeit nicht vor und werden nicht geschätzt.</p></section></div>${activity ? financeRecent(activity, canViewOrder) : ""}${compared}<section class="content-section finance-basis"><div class="section-heading"><h2>Datengrundlage</h2><span>${escapeHtml(periodLabel)}</span></div><p>${context} Erstattungen, Kosten, Steuern und Marge werden nicht zum Netto-Umsatz verrechnet.</p></section></div>`;
+};
+
+const financeRangeLabel = (range: AdminFinanceDateRange): string =>
+  `${formatDateOnly(new Date(`${range.from}T12:00:00Z`))} bis ${formatDateOnly(new Date(`${range.to}T12:00:00Z`))}`;
+
+const financePeriodControls = ({
+  period,
+  range,
+}: AdminFinanceWorkspace["period"]): string => {
+  const presets = [
+    ["all", "Gesamtbestand"],
+    ["today", "Heute"],
+    ["last7", "Letzte 7 Tage"],
+    ["last30", "Letzte 30 Tage"],
+    ["month", "Dieser Monat"],
+    ["previous-month", "Letzter Monat"],
+  ] as const;
+  const exportUrl = range
+    ? `/admin/finance/export?${new URLSearchParams({ period: "custom", ...range })}`
+    : null;
+  return `<form class="finance-period-form" method="get" action="/admin/finance"><label>Zeitraum<select name="period">${period === "custom" ? '<option value="custom" selected disabled>Eigener Zeitraum</option>' : ""}${presets.map(([value, name]) => `<option value="${value}"${period === value ? " selected" : ""}>${name}</option>`).join("")}</select></label><button class="button-quiet" type="submit">Anwenden</button></form><details class="finance-custom-period"${period === "custom" ? " open" : ""}><summary>${icon("calendar")} Eigener Zeitraum</summary><form method="get" action="/admin/finance"><input type="hidden" name="period" value="custom"><label>Von<input type="date" name="from" required value="${escapeHtml(range?.from ?? "")}"></label><label>Bis<input type="date" name="to" required value="${escapeHtml(range?.to ?? "")}"></label><button type="submit">Anwenden</button></form></details>${exportUrl ? `<a class="button-quiet icon-button-text" href="${escapeHtml(exportUrl)}">${icon("file")} CSV exportieren</a>` : ""}`;
+};
+
+const financeTrend = ({
+  period,
+  activity,
+  totals,
+}: AdminFinanceWorkspace): string => {
+  if (!period.range || !activity)
+    return honestChartState(
+      "Für diese Ansicht ist noch kein zeitbezogener Zahlungsverlauf verfügbar.",
+    );
+  const days = adminFinanceDays(period.range);
+  const charts = totals
+    .filter((row) => row.capturedOrders > 0)
+    .map((row) => {
+      const values = new Map(
+        activity.daily
+          .filter((day) => day.currency === row.currency)
+          .map((day) => [day.date, BigInt(day.capturedAmountMinor)]),
+      );
+      const points = days.map((date) => ({
+        date,
+        amount: values.get(date) ?? 0n,
+      }));
+      const peak = points.reduce(
+        (max, point) => (point.amount > max ? point.amount : max),
+        1n,
+      );
+      const xy = points.map((point, index) => ({
+        x: points.length === 1 ? 300 : 14 + (572 * index) / (points.length - 1),
+        y: 145 - Number((point.amount * 130_000n) / peak) / 1_000,
+      }));
+      const line = xy
+        .map(({ x, y }) => `${x.toFixed(2)},${y.toFixed(2)}`)
+        .join(" ");
+      const markers = xy
+        .map(({ x, y }, i) =>
+          points[i]?.amount
+            ? `<circle cx="${x.toFixed(2)}" cy="${y.toFixed(2)}" r="3"><title>${escapeHtml(points[i]?.date ?? "")}: ${escapeHtml(formatMinor(points[i]?.amount.toString() ?? "0", row.currency))}</title></circle>`
+            : "",
+        )
+        .join("");
+      const dataRows = points
+        .map(
+          (point) =>
+            `<tr><th scope="row"><time datetime="${point.date}">${escapeHtml(formatDateOnly(new Date(`${point.date}T12:00:00Z`)))}</time></th><td>${escapeHtml(formatMinor(point.amount.toString(), row.currency))}</td></tr>`,
+        )
+        .join("");
+      return `<figure class="finance-trend"><figcaption>${escapeHtml(row.currency)} · Tagesspitze ${escapeHtml(formatMinor(peak.toString(), row.currency))}</figcaption><svg viewBox="0 0 600 160" role="img" aria-label="Tagesverlauf des erfassten Zahlungsvolumens"><path class="finance-chart-grid" d="M14 15H586M14 80H586M14 145H586"/><polyline points="${line}"/>${markers}</svg><details><summary>Tageswerte (${escapeHtml(row.currency)})</summary><div class="table-wrap"><table class="finance-totals"><thead><tr><th scope="col">Datum</th><th scope="col">Erfasstes Volumen</th></tr></thead><tbody>${dataRows}</tbody></table></div></details></figure>`;
+    });
+  return (
+    charts.join("") ||
+    emptyState(
+      "Keine erfassten Zahlungen im Zeitraum",
+      "Erstattungen werden separat ausgewiesen.",
+    )
+  );
+};
+
+const financeRecent = (
+  activity: NonNullable<AdminFinanceWorkspace["activity"]>,
+  canViewOrder: boolean,
+): string => {
+  const labels = {
+    CAPTURED: "Zahlung erfasst",
+    REFUNDED: "Vollständig erstattet",
+    PARTIALLY_REFUNDED: "Teilweise erstattet",
+  } as const;
+  const rows = activity.recent
+    .map(
+      (event) =>
+        `<tr><td data-label="Datum">${escapeHtml(formatDate(event.occurredAt))}</td><td data-label="Bestellung">${canViewOrder ? `<a href="/admin/orders/${encodeURIComponent(event.orderId)}">${escapeHtml(event.orderReference)}</a>` : escapeHtml(event.orderReference)}</td><td data-label="Ereignis">${labels[event.kind]}</td><td data-label="Betrag">${event.amountMinor === null ? "Nicht verfügbar" : escapeHtml(formatMinor(event.amountMinor, event.currency))}</td></tr>`,
+    )
+    .join("");
+  return `<section class="content-section operations-section flush"><div class="section-heading"><h2>Letzte finanzielle Ereignisse</h2><span>Bis zu 12 im Zeitraum</span></div>${rows ? `<div class="table-wrap"><table class="operations-table finance-events"><thead><tr><th scope="col">Datum</th><th scope="col">Bestellung</th><th scope="col">Ereignis</th><th scope="col">Betrag</th></tr></thead><tbody>${rows}</tbody></table></div>` : emptyState("Keine finanziellen Ereignisse", "Im gewählten Zeitraum liegen keine bestätigten Zahlungs- oder Erstattungsereignisse vor.")}</section>`;
+};
+
+const financeCsv = (daily: readonly AdminFinanceDailySummary[]): string => {
+  const csvCell = (value: string | number): string => {
+    const cell = String(value);
+    const safe =
+      /^[\s]*[=+\-@]/u.test(cell) || /^[\t\r\n]/u.test(cell)
+        ? `'${cell}`
+        : cell;
+    return `"${safe.replaceAll('"', '""')}"`;
+  };
+  const lines = [
+    [
+      "KeyCore-Ereignistag (Europe/Berlin)",
+      "Währung",
+      "Erfasstes Zahlungsvolumen (Minor Units)",
+      "Erfasste Zahlungen",
+      "Vollständig erstatteter Bestellwert (Minor Units)",
+      "Vollständig erstattete Bestellungen",
+      "Teilweise erstattete Bestellungen",
+    ],
+    ...daily.map((day) => [
+      day.date,
+      day.currency,
+      day.capturedAmountMinor,
+      day.capturedOrders,
+      day.refundedAmountMinor,
+      day.refundedOrders,
+      day.partiallyRefundedOrders,
+    ]),
+  ];
+  return `\uFEFF${lines.map((line) => line.map(csvCell).join(";")).join("\r\n")}\r\n`;
 };
 
 const financeContent = (

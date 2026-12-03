@@ -210,6 +210,7 @@ export const knownAdminAuditCodes = [
   "ADMIN_CUSTOMER_DETAIL_VIEWED",
   "ADMIN_CUSTOMERS_VIEWED",
   "ADMIN_FINANCE_VIEWED",
+  "ADMIN_FINANCE_EXPORTED",
   "ADMIN_FRAUD_VIEWED",
   "ADMIN_FRAUD_DETAIL_VIEWED",
   "ADMIN_FRAUD_ORDER_CONTEXT_VIEWED",
@@ -263,6 +264,7 @@ export const adminAuditCodeLabels = {
   ADMIN_CUSTOMER_DETAIL_VIEWED: "Kundendetail aufgerufen",
   ADMIN_CUSTOMERS_VIEWED: "Kundenliste aufgerufen",
   ADMIN_FINANCE_VIEWED: "Finanzübersicht aufgerufen",
+  ADMIN_FINANCE_EXPORTED: "Finanzübersicht exportiert",
   ADMIN_FRAUD_VIEWED: "Betrugsprüfungen aufgerufen",
   ADMIN_FRAUD_DETAIL_VIEWED: "Betrugsprüfung im Detail aufgerufen",
   ADMIN_FRAUD_ORDER_CONTEXT_VIEWED:

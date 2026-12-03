@@ -26,6 +26,93 @@ const hmacMaterial = [
 ].join("-");
 
 describePostgres("secure admin PostgreSQL persistence", () => {
+  it("reports dated financial events by Berlin calendar day without counting replays or unknown partial amounts", async () => {
+    const database = await initDatabase();
+    try {
+      const product = await insertProduct(database);
+      const createdAt = new Date("2026-08-31T19:00:00Z");
+      const refunded = await insertOrder(database, product, null, {
+        createdAt,
+        paymentStatus: "REFUNDED",
+        amountMinor: 2499,
+      });
+      const partial = await insertOrder(database, product, null, {
+        createdAt,
+        paymentStatus: "PARTIALLY_REFUNDED",
+        amountMinor: 1599,
+      });
+      const outside = await insertOrder(database, product, null, {
+        createdAt,
+        amountMinor: 699,
+      });
+      await insertOrder(database, product, null, {
+        createdAt,
+        amountMinor: 799,
+      });
+      await database.query(
+        `INSERT INTO order_transition_history(
+          order_id, from_status, to_status, from_payment_status, to_payment_status,
+          reason_code, correlation_id, actor_type, occurred_at
+        ) VALUES
+          ($1, 'AWAITING_PAYMENT', 'PAYMENT_CAPTURED', 'PENDING', 'CAPTURED', 'ADMIN_TEST_FIXTURE', 'finance-test', 'SYSTEM', '2026-08-31T22:00:00Z'),
+          ($1, 'PAYMENT_CAPTURED', 'FULFILLMENT_PENDING', 'CAPTURED', 'CAPTURED', 'ADMIN_TEST_FIXTURE', 'finance-test', 'SYSTEM', '2026-09-01T04:00:00Z'),
+          ($1, 'REFUND_PENDING', 'REFUNDED', 'CAPTURED', 'REFUNDED', 'ADMIN_TEST_FIXTURE', 'finance-test', 'SYSTEM', '2026-09-01T22:00:00Z'),
+          ($2, 'AWAITING_PAYMENT', 'PAYMENT_CAPTURED', 'PENDING', 'CAPTURED', 'ADMIN_TEST_FIXTURE', 'finance-test', 'SYSTEM', '2026-09-02T18:00:00Z'),
+          ($2, 'COMPLETED', 'COMPLETED', 'CAPTURED', 'PARTIALLY_REFUNDED', 'ADMIN_TEST_FIXTURE', 'finance-test', 'SYSTEM', '2026-09-02T21:59:59Z'),
+          ($3, 'AWAITING_PAYMENT', 'PAYMENT_CAPTURED', 'PENDING', 'CAPTURED', 'ADMIN_TEST_FIXTURE', 'finance-test', 'SYSTEM', '2026-08-31T21:59:59Z'),
+          ($3, 'AWAITING_PAYMENT', 'PAYMENT_CAPTURED', 'PENDING', 'CAPTURED', 'ADMIN_TEST_FIXTURE', 'finance-test', 'SYSTEM', '2026-09-01T07:00:00Z')`,
+        [refunded, partial, outside],
+      );
+      const repository = new PostgresAdminOperationsRepository(database);
+      const period = await repository.financeActivity({
+        from: "2026-09-01",
+        to: "2026-09-02",
+      });
+      expect(period.daily).toEqual([
+        {
+          date: "2026-09-01",
+          currency: "EUR",
+          capturedAmountMinor: "2499",
+          capturedOrders: 1,
+          refundedAmountMinor: "0",
+          refundedOrders: 0,
+          partiallyRefundedOrders: 0,
+        },
+        {
+          date: "2026-09-02",
+          currency: "EUR",
+          capturedAmountMinor: "1599",
+          capturedOrders: 1,
+          refundedAmountMinor: "2499",
+          refundedOrders: 1,
+          partiallyRefundedOrders: 1,
+        },
+      ]);
+      expect(period.recent).toHaveLength(4);
+      expect(period.recent[0]).toMatchObject({
+        orderId: partial,
+        kind: "PARTIALLY_REFUNDED",
+        amountMinor: null,
+        orderReference: expect.stringMatching(/^KR/u),
+      });
+      expect(period.recent[0]?.occurredAt).toEqual(
+        new Date("2026-09-02T21:59:59Z"),
+      );
+      await expect(
+        repository.financeActivity({ from: "2026-08-31", to: "2026-08-31" }),
+      ).resolves.toMatchObject({
+        daily: [
+          { date: "2026-08-31", capturedOrders: 1, capturedAmountMinor: "699" },
+        ],
+      });
+      await expect(repository.financeSummary()).resolves.toMatchObject([
+        { currency: "EUR", capturedOrders: 4, capturedAmountMinor: "5596" },
+      ]);
+    } finally {
+      await database.cleanup();
+    }
+  }, 30_000);
+
   it("reserves 1001 for the staging owner and allocates staff IDs from 1002", async () => {
     const database = await initDatabase();
     try {

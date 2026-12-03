@@ -12,6 +12,8 @@ import {
   hashAdminSession,
   orderId,
   type AdminOrderReadRepository,
+  type AdminFinanceCurrencySummary,
+  type AdminFinanceActivity,
   type AdminPasswordLoginPort,
   type AdminPasswordResetPort,
   type AdminOperationsRepository,
@@ -940,6 +942,107 @@ describe("AdminHttpController", () => {
     }
   });
 
+  it("renders bounded finance activity and protects the aggregate CSV export", async () => {
+    const days = [
+      {
+        date: "2026-08-31",
+        currency: "EUR",
+        capturedAmountMinor: "350",
+        capturedOrders: 1,
+        refundedAmountMinor: "0",
+        refundedOrders: 0,
+        partiallyRefundedOrders: 0,
+      },
+      {
+        date: "2026-09-02",
+        currency: "EUR",
+        capturedAmountMinor: "1599",
+        capturedOrders: 1,
+        refundedAmountMinor: "0",
+        refundedOrders: 0,
+        partiallyRefundedOrders: 1,
+      },
+    ];
+    const activity: AdminFinanceActivity = {
+      daily: days,
+      recent: [
+        {
+          orderId: targetOrderId,
+          orderReference: "KR0000001",
+          kind: "PARTIALLY_REFUNDED",
+          occurredAt: new Date("2026-09-02T10:00:00Z"),
+          currency: "EUR",
+          amountMinor: null,
+        },
+      ],
+    };
+    const period = "?period=custom&from=2026-09-01&to=2026-09-02";
+    const controller = fixture({ role: "FINANCE", financeActivity: activity });
+    const response = await controller.handle(
+      authenticated("GET", `/admin/finance${period}`),
+    );
+    expect(response.statusCode).toBe(200);
+    expect(response.body).toContain("15,99 EUR");
+    expect(response.body).toContain("3,50 EUR");
+    expect(response.body).toContain("Vorheriger Vergleichszeitraum");
+    expect(response.body).toContain(
+      'role="img" aria-label="Tagesverlauf des erfassten Zahlungsvolumens"',
+    );
+    expect(response.body).toContain("KR0000001");
+    expect(response.body).toContain("Teilweise erstattet");
+    expect(response.body).toContain(
+      '<td data-label="Betrag">Nicht verfügbar</td>',
+    );
+    expect(response.body).not.toContain("customer@example.test");
+    const exportPath = `/admin/finance/export${period}`;
+    const csv = await controller.handle(authenticated("GET", exportPath));
+    expect(csv).toMatchObject({
+      statusCode: 200,
+      headers: {
+        "Content-Type": "text/csv; charset=utf-8",
+        "Cache-Control": "no-store",
+      },
+    });
+    expect(csv.body).toContain('"2026-09-02";"EUR";"1599";"1";"0";"0";"1"');
+    expect(csv.body).not.toContain("2026-08-31");
+    expect(csv.body).not.toContain("KR0000001");
+    const guarded = await fixture({
+      financeActivity: {
+        daily: [
+          {
+            ...days[1],
+            currency: "=2+2",
+          } as AdminFinanceActivity["daily"][number],
+        ],
+        recent: [],
+      },
+    }).handle(authenticated("GET", exportPath));
+    expect(guarded.body).toContain('"\'=2+2"');
+    await expect(
+      fixture({ role: "SUPPORT" }).handle(authenticated("GET", exportPath)),
+    ).resolves.toMatchObject({ statusCode: 403 });
+    await expect(
+      controller.handle(authenticated("GET", "/admin/finance/export")),
+    ).resolves.toMatchObject({ statusCode: 400 });
+  });
+
+  it("preserves the full finance layout without fabricating figures for an empty dataset", async () => {
+    const response = await fixture({ financeRows: [] }).handle(
+      authenticated("GET", "/admin/finance"),
+    );
+    expect(response.statusCode).toBe(200);
+    expect(response.body).toContain('class="metric-grid finance-metrics"');
+    expect(
+      response.body.match(/<strong>Nicht verfügbar<\/strong>/gu),
+    ).toHaveLength(4);
+    expect(response.body).toContain("Keine Finanzdaten verfügbar");
+    expect(response.body).toContain(
+      "Für diese Ansicht ist noch kein zeitbezogener Zahlungsverlauf verfügbar.",
+    );
+    expect(response.body).toContain('id="finance-refund-title">Erstattungen');
+    expect(response.body).not.toContain("0,00 EUR");
+  });
+
   it("renders real operational read models and keeps finance role-scoped", async () => {
     const controller = fixture();
     const expectations = [
@@ -968,6 +1071,13 @@ describe("AdminHttpController", () => {
     expect(finance.body).toContain("9.007.199.254.740.993,12 EUR");
     expect(finance.body).toContain("Teilweise erstattete Bestellungen (EUR)");
     expect(finance.body).toContain("Gesamtsicht ohne Datumsfilter");
+    expect(finance.body).toContain('class="metric-grid finance-metrics"');
+    expect(finance.body).toContain(
+      'id="finance-payment-title">Zahlungsübersicht',
+    );
+    expect(finance.body).toContain('id="finance-refund-title">Erstattungen');
+    expect(finance.body).toContain('type="date"');
+    expect(finance.body).not.toContain("CSV exportieren");
     expect(finance.body).toContain(
       "Autoritative Teil-Erstattungsbeträge liegen im Bestellmodell derzeit nicht vor",
     );
@@ -977,6 +1087,7 @@ describe("AdminHttpController", () => {
     expect(report.body).toContain("Erfasstes Zahlungsvolumen (EUR)");
     expect(report.body).toContain("Teilweise erstattete Bestellungen (EUR)");
     expect(report.body).toContain("Gesamtsicht ohne Datumsfilter");
+    expect(report.body).not.toContain("finance-workspace");
     const dashboard = await controller.handle(authenticated("GET", "/admin/"));
     expect(dashboard.body).toContain("Erfasstes Zahlungsvolumen");
     expect(dashboard.body).toContain("Serverstatus");
@@ -2081,6 +2192,8 @@ const fixture = (
     readonly customerAccessConfirmed?: boolean;
     readonly emptyFraud?: boolean;
     readonly noFraudHistory?: boolean;
+    readonly financeRows?: readonly AdminFinanceCurrencySummary[];
+    readonly financeActivity?: AdminFinanceActivity;
     readonly fraudOrderMissing?: boolean;
     readonly fraudDecisions?: StagingFraudDecisionPort;
     readonly fraudHistory?: boolean;
@@ -2303,16 +2416,17 @@ const fixture = (
     setStatus: async () => "UPDATED",
   };
   const operations: AdminOperationsRepository = {
-    financeSummary: async () => [
-      {
-        capturedAmountMinor: "900719925474099312",
-        capturedOrders: 1,
-        currency: "EUR",
-        partiallyRefundedOrders: 1,
-        refundedAmountMinor: "0",
-        refundedOrders: 0,
-      },
-    ],
+    financeSummary: async () =>
+      options.financeRows ?? [
+        {
+          capturedAmountMinor: "900719925474099312",
+          capturedOrders: 1,
+          currency: "EUR",
+          partiallyRefundedOrders: 1,
+          refundedAmountMinor: "0",
+          refundedOrders: 0,
+        },
+      ],
     listCustomers: async () => ({
       items: [
         {
@@ -2374,6 +2488,15 @@ const fixture = (
         rejected: 0,
       },
     ],
+    financeActivity: async (range) => ({
+      daily: (options.financeActivity?.daily ?? []).filter(
+        (row) => row.date >= range.from && row.date <= range.to,
+      ),
+      recent: (options.financeActivity?.recent ?? []).filter((event) => {
+        const date = event.occurredAt.toISOString().slice(0, 10);
+        return date >= range.from && date <= range.to;
+      }),
+    }),
     listFraudReviews: async () => ({
       items: options.emptyFraud ? [] : [fraudReview],
     }),

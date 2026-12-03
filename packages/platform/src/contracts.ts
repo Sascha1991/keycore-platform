@@ -1,5 +1,6 @@
 export * from "./audit/service.js";
 export * from "./admin/admin-orders.js";
+export * from "./admin/admin-finance.js";
 export * from "./admin/admin-password-authentication.js";
 export * from "./admin/admin-password-reset.js";
 export * from "./admin/admin-operations.js";

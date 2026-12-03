@@ -1767,11 +1767,51 @@ td:first-child {
 .fraud-trend-table th, .fraud-trend-table td { overflow-wrap: anywhere; }
 .fraud-trend-table thead th:not(:first-child), .fraud-trend-table td { text-align: right; }
 .fraud-trend-table tbody th { background: transparent; text-transform: none; }
+.finance-metrics { grid-template-columns: repeat(4, minmax(0, 1fr)); margin-bottom: .85rem; }
+.finance-metrics .metric-card { grid-template-columns: 48px minmax(0, 1fr); gap: .75rem; min-height: 116px; padding: 1rem; }
+.finance-metrics .metric-icon { width: 48px; height: 48px; min-width: 48px; min-height: 48px; padding: 0; display: grid; place-items: center; }
+.finance-metrics .metric-icon .icon { width: 24px; height: 24px; }
+.finance-metrics .metric-copy { overflow-wrap: anywhere; }
+.finance-metrics .metric-copy strong { font-size: 1.4rem; font-variant-numeric: tabular-nums; }
+.finance-layout { display: grid; grid-template-columns: minmax(0, 1.75fr) minmax(0, 1fr); gap: 1rem; }
+.finance-layout > section { margin-top: 0; min-width: 0; }
+.finance-totals { min-width: 0; table-layout: fixed; font-variant-numeric: tabular-nums; }
+.finance-totals th, .finance-totals td { overflow-wrap: anywhere; }
+.finance-totals tbody th { background: transparent; }
+.finance-totals thead th:not(:first-child), .finance-totals td { text-align: right; }
+.finance-trend-placeholder { margin-top: 1.1rem; }
+.finance-trend-placeholder h3, .finance-refund-group h3 { margin: 0 0 .65rem; font-size: .9rem; }
+.finance-refund-group + .finance-refund-group { margin-top: 1rem; }
+.finance-refund-group dl { margin: 0; }
+.finance-refund-group dl > div { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); gap: .6rem; padding: .65rem 0; border-top: 1px solid var(--border); }
+.finance-refund-group dt { color: var(--muted); }
+.finance-refund-group dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.finance-basis p { margin: 0; color: var(--muted); }
+.finance-period-form, .finance-custom-period form { display: flex; flex-wrap: wrap; align-items: end; gap: .55rem; }
+.finance-period-form label, .finance-custom-period label { display: grid; gap: .3rem; color: var(--muted); font-size: .82rem; }
+.finance-period-form select, .finance-custom-period input[type="date"] { min-width: 0; min-height: 38px; border: 1px solid var(--border-strong); border-radius: 5px; background: var(--muted-surface); color: var(--text); padding: .45rem .6rem; }
+.finance-custom-period { max-width: 100%; }
+.finance-custom-period summary { display: inline-flex; gap: .45rem; align-items: center; padding: .55rem .65rem; border: 1px solid var(--border); border-radius: 5px; cursor: pointer; }
+.finance-custom-period summary .icon { width: 16px; height: 16px; }
+.finance-custom-period form { padding-top: .5rem; }
+.finance-trend { margin: .75rem 0 0; min-width: 0; }
+.finance-trend figcaption { color: var(--muted); font-size: .83rem; }
+.finance-trend svg { display: block; width: 100%; max-height: 220px; overflow: visible; }
+.finance-chart-grid { stroke: var(--border); fill: none; }
+.finance-trend polyline { stroke: #63a8fa; stroke-width: 2; fill: none; }
+.finance-trend circle { fill: #8bc5ff; stroke: var(--surface); stroke-width: 1; }
+.finance-trend summary { margin: .3rem 0; cursor: pointer; color: var(--blue-bright); }
+.finance-events { min-width: 0; }
+.finance-events td { overflow-wrap: anywhere; }
 @media (max-width: 1180px) {
   .fraud-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .finance-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @media (max-width: 768px) {
   .fraud-metrics { grid-template-columns: 1fr; }
+  .finance-metrics, .finance-layout { grid-template-columns: minmax(0, 1fr); }
+  .finance-totals th, .finance-totals td { padding: .55rem .35rem; }
+  .finance-basis .section-heading { align-items: flex-start; flex-direction: column; gap: .35rem; }
   .fraud-detail-state { grid-template-columns: 1fr; }
   .fraud-trend-table th, .fraud-trend-table td { padding: .5rem .3rem; }
   .fraud-search { grid-template-columns: 1fr; }
