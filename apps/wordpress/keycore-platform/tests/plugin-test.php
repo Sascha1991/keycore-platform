@@ -31,7 +31,7 @@ function register_activation_hook(string $file, mixed $callback): void { $GLOBAL
 function sanitize_key(string $value): string { return trim(strtolower(preg_replace('/[^a-z0-9_-]/', '', $value) ?? '')); }
 function sanitize_text_field(string $value): string { return trim(strip_tags($value)); }
 function wp_kses_post(string $value): string { return strip_tags($value, '<p><strong><em>'); }
-function wp_get_environment_type(): string { return 'staging'; }
+function wp_get_environment_type(): string { return $GLOBALS['keyrano_test_environment'] ?? 'staging'; }
 function wp_doing_cron(): bool { return false; }
 function status_header(int $status): void { $GLOBALS['keyrano_http_status'] = $status; }
 function nocache_headers(): void { $GLOBALS['keyrano_nocache'] = true; }
@@ -54,7 +54,10 @@ function is_shop(): bool { return $GLOBALS['keyrano_layout_shop'] ?? false; }
 function is_search(): bool { return isset($GLOBALS['keyrano_layout_query']); }
 function is_product_taxonomy(): bool { return isset($GLOBALS['keyrano_layout_term']); }
 function is_account_page(): bool { return false; }
-function is_cart(): bool { return false; }
+function is_cart(): bool { return $GLOBALS['keyrano_layout_cart'] ?? false; }
+function is_checkout(): bool { return $GLOBALS['keyrano_layout_checkout'] ?? false; }
+function is_product(): bool { return $GLOBALS['keyrano_layout_product'] ?? false; }
+function is_wc_endpoint_url(): bool { return $GLOBALS['keyrano_layout_endpoint'] ?? false; }
 function is_front_page(): bool { return $GLOBALS['keyrano_layout_shop'] ?? false; }
 function is_paged(): bool { return false; }
 function is_tax(string $taxonomy, int $id): bool { return false; }
@@ -365,6 +368,43 @@ assert_true('Blogsuche' === $title_filter('Blogsuche', $title_block), 'Catalog r
 $GLOBALS['keyrano_layout_post_type'] = 'product';
 assert_true(str_contains($header_filter('', $header_block), 'value="Spiele &quot; &amp; Software"'), 'Product search term is not safely escaped');
 unset($GLOBALS['keyrano_layout_query'], $GLOBALS['keyrano_layout_post_type']);
+
+$cart_layout = $GLOBALS['keyrano_test_filter_callbacks']['render_block_woocommerce/cart']['callback'];
+$checkout_layout = $GLOBALS['keyrano_test_filter_callbacks']['render_block_woocommerce/checkout']['callback'];
+$GLOBALS['keyrano_layout_cart'] = true;
+$cart_block = '<div>Original cart contents</div>';
+$cart_html = $cart_layout($cart_block);
+assert_true(str_contains($cart_html, 'aria-current="step">Warenkorb') && str_ends_with($cart_html, $cart_block), 'The native cart was replaced or its current step is missing');
+unset($GLOBALS['keyrano_layout_cart']);
+$GLOBALS['keyrano_layout_checkout'] = true;
+$checkout_block = '<form>Original checkout contents</form>';
+$checkout_html = $checkout_layout($checkout_block);
+assert_true(str_contains($checkout_html, 'aria-current="step">Kasse') && str_ends_with($checkout_html, $checkout_block), 'The native checkout was replaced or its current step is missing');
+assert_true(str_contains($checkout_html, 'Testzahlung') && str_contains($checkout_html, 'href="/cart/"'), 'Checkout lacks the staging notice or cart return link');
+$GLOBALS['keyrano_test_environment'] = 'production';
+assert_true(! str_contains($checkout_layout($checkout_block), 'Testzahlung'), 'The staging notice leaked into a non-staging checkout');
+unset($GLOBALS['keyrano_test_environment']);
+$GLOBALS['keyrano_layout_endpoint'] = true;
+assert_true($checkout_block === $checkout_layout($checkout_block), 'Checkout styling injected UI into an order endpoint');
+unset($GLOBALS['keyrano_layout_checkout'], $GLOBALS['keyrano_layout_endpoint']);
+
+$term_filter = $GLOBALS['keyrano_test_filter_callbacks']['render_block_data']['callback'];
+$product_terms = ['blockName' => 'core/post-terms', 'attrs' => ['term' => 'product_cat', 'prefix' => 'Category: ']];
+assert_true($product_terms === $term_filter($product_terms), 'The store changed non-product category labels');
+$GLOBALS['keyrano_layout_product'] = true;
+assert_true('Kategorie: ' === $term_filter($product_terms)['attrs']['prefix'], 'Default product category label was not localized');
+$product_terms['attrs']['prefix'] = 'Sortiment: ';
+assert_true($product_terms === $term_filter($product_terms), 'The store replaced an edited category label');
+unset($GLOBALS['keyrano_layout_product']);
+
+$product = new WC_Product_Simple();
+$product->update_meta_data('_keyrano_managed', '1');
+$product->update_meta_data('_keyrano_activation', 'Steam & Partner');
+ob_start();
+\KeyRaNo\Storefront\Plugin::product_facts();
+$facts = (string) ob_get_clean();
+assert_true(str_contains($facts, 'Steam &amp; Partner') && ! str_contains($facts, 'Plattform') && ! str_contains($facts, 'Region'), 'Product facts must escape known values and omit empty fields');
+unset($product);
 
 /** @param array<string, mixed> $fixture */
 function render_order_detail(array $fixture): string

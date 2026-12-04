@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Improved the responsive product detail, cart and checkout layouts. Known
+  product facts are grouped by the price, cart and checkout show the current
+  purchase step, and the block checkout identifies test payments in staging.
+  WooCommerce forms and payment behavior are unchanged.
+
 - Refreshed the KeyRaNo storefront header and responsive catalog with the
   original logo, native product search and visible sorting. Contact and legal
   links stay in the footer; existing WooCommerce checkout and account flows

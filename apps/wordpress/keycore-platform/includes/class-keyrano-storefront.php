@@ -125,6 +125,64 @@ final class Storefront
         return (string) ob_get_clean();
     }
 
+    public static function cart_layout(string $content): string
+    {
+        return '' !== trim($content) && ! is_admin() && is_cart()
+            ? self::purchase_steps(false) . $content
+            : $content;
+    }
+
+    public static function product_term_labels(array $block): array
+    {
+        if ('core/post-terms' !== ($block['blockName'] ?? '') || ! function_exists('is_product') || ! is_product()) {
+            return $block;
+        }
+
+        $term = $block['attrs']['term'] ?? '';
+        $prefix = $block['attrs']['prefix'] ?? '';
+        if ('product_cat' === $term && 'Category: ' === $prefix) {
+            $block['attrs']['prefix'] = __('Kategorie:', 'keycore-platform') . ' ';
+        } elseif ('product_tag' === $term && 'Tags: ' === $prefix) {
+            $block['attrs']['prefix'] = __('Schlagwörter:', 'keycore-platform') . ' ';
+        }
+
+        return $block;
+    }
+
+    public static function checkout_layout(string $content): string
+    {
+        if ('' === trim($content) || is_admin() || ! is_checkout() || is_wc_endpoint_url()) {
+            return $content;
+        }
+
+        $notice = 'staging' === wp_get_environment_type()
+            ? '<p class="keyrano-staging-checkout" role="note"><strong>' . esc_html__('Testzahlung', 'keycore-platform') . '</strong> ' .
+                esc_html__('Es erfolgt keine echte Abbuchung oder Lieferantenbestellung.', 'keycore-platform') . '</p>'
+            : '';
+
+        return self::purchase_steps(true) . $notice . $content;
+    }
+
+    private static function purchase_steps(bool $checkout): string
+    {
+        ob_start();
+        ?>
+        <nav class="keyrano-purchase-steps alignwide" aria-label="<?php esc_attr_e('Kaufverlauf', 'keycore-platform'); ?>">
+            <ol>
+                <li><a href="<?php echo esc_url(self::shop_url() . '#keyrano-katalog'); ?>"><?php esc_html_e('Katalog', 'keycore-platform'); ?></a></li>
+                <?php if ($checkout) : ?>
+                    <li><a href="<?php echo esc_url(wc_get_cart_url()); ?>"><?php esc_html_e('Warenkorb', 'keycore-platform'); ?></a></li>
+                    <li><span aria-current="step"><?php esc_html_e('Kasse', 'keycore-platform'); ?></span></li>
+                <?php else : ?>
+                    <li><span aria-current="step"><?php esc_html_e('Warenkorb', 'keycore-platform'); ?></span></li>
+                    <li><span><?php esc_html_e('Kasse', 'keycore-platform'); ?></span></li>
+                <?php endif; ?>
+            </ol>
+        </nav>
+        <?php
+        return (string) ob_get_clean();
+    }
+
     private static function categories(): array
     {
         $terms = get_terms([

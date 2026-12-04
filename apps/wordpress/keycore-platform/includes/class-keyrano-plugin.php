@@ -45,6 +45,9 @@ final class Plugin
         add_action('wp_enqueue_scripts', [self::class, 'assets']);
         add_filter('render_block_core/template-part', [Storefront::class, 'header'], 10, 2);
         add_filter('render_block_core/query-title', [Storefront::class, 'catalog_heading'], 10, 2);
+        add_filter('render_block_data', [Storefront::class, 'product_term_labels']);
+        add_filter('render_block_woocommerce/cart', [Storefront::class, 'cart_layout']);
+        add_filter('render_block_woocommerce/checkout', [Storefront::class, 'checkout_layout']);
         add_action('woocommerce_single_product_summary', [self::class, 'product_facts'], 25);
         add_action('woocommerce_before_checkout_form', [self::class, 'checkout_notice'], 5);
         register_activation_hook(KEYRANO_PLUGIN_FILE, [self::class, 'activate']);
@@ -182,6 +185,10 @@ final class Plugin
             __('Region', 'keycore-platform') => $product->get_meta('_keyrano_region', true),
             __('Aktivierung', 'keycore-platform') => $product->get_meta('_keyrano_activation', true),
         ];
+        $facts = array_filter($facts, static fn ($value): bool => is_string($value) && '' !== trim($value));
+        if ([] === $facts) {
+            return;
+        }
         echo '<dl class="keyrano-product-facts">';
         foreach ($facts as $label => $value) {
             echo '<div><dt>' . esc_html($label) . '</dt><dd>' . esc_html((string) $value) . '</dd></div>';

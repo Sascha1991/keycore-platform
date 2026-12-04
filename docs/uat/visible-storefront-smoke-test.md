@@ -18,9 +18,13 @@ the revealed value in evidence.
    may be visible. Check native product search, a search with no results and
    price sorting. The plugin uses the configured WordPress logo if available
    and ships the existing KeyRaNo logo as a fallback.
-5. Open a product and verify price, platform, region and activation facts.
-6. Add it to the cart and open checkout. Confirm the staging/no-live-payment
-   notice. Do not submit a live payment.
+5. Open a product and verify the price and the platform, region and activation
+   facts when supplied. Check the product image and the purchase button on
+   desktop and narrow mobile widths.
+6. Add it to the cart and verify item, quantity, totals and the current step.
+   Open checkout, confirm the staging/no-live-payment notice and use the cart
+   link to return without placing an order. Verify that removing the last item
+   shows the empty cart. Do not submit a live payment.
 7. Sign in as `keyrano-customer-a` using its locally generated password.
 8. Open `Mein Konto -> Meine Käufe`, then “Neonpfad: Berlin”.
 9. Before action, inspect the page and confirm no synthetic reveal value exists.
