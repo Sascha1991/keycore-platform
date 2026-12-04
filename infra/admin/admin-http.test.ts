@@ -1826,6 +1826,8 @@ describe("AdminHttpController", () => {
     expect(settings.statusCode).toBe(200);
     expect(settings.body).toContain("Versionsgeschützte Notfallsteuerung");
     expect(settings.body).toContain("Pausieren");
+    expect(settings.body).toContain('type="checkbox" name="confirm"');
+    expect(settings.body).toContain('value="" selected disabled>Grund wählen');
     expect(csrf).toBeTruthy();
 
     const validForm = {
@@ -1862,6 +1864,21 @@ describe("AdminHttpController", () => {
         ),
       ),
     ).resolves.toMatchObject({ statusCode: 403 });
+    await expect(
+      controller.handle(
+        authenticated("POST", path, { origin }, { ...validForm, confirm: "" }),
+      ),
+    ).resolves.toMatchObject({ statusCode: 403 });
+    await expect(
+      controller.handle(
+        authenticated(
+          "POST",
+          path,
+          { origin },
+          { ...validForm, reason_code: "" },
+        ),
+      ),
+    ).resolves.toMatchObject({ statusCode: 400 });
     expect(mutation.inputs).toHaveLength(0);
 
     const changed = await controller.handle(
@@ -1882,6 +1899,156 @@ describe("AdminHttpController", () => {
       authenticated("GET", "/admin/settings"),
     );
     expect(supportSettings.statusCode).toBe(403);
+  });
+
+  it("renders real settings tabs, localized controls and the effect of a global pause", async () => {
+    const updatedAt = new Date("2026-09-02T09:00:00Z");
+    const controller = fixture({
+      controlMutation: new CapturingControlMutation(),
+      listControls: async () => [
+        {
+          capability: "GLOBAL_COMMERCE_MUTATIONS",
+          state: "PAUSED",
+          reasonCode: "INCIDENT_RESPONSE",
+          recordVersion: 2,
+          updatedAt,
+        },
+        {
+          capability: "CHECKOUT_CREATE",
+          state: "ENABLED",
+          reasonCode: null,
+          recordVersion: 1,
+          updatedAt,
+        },
+        {
+          capability: "STOREFRONT_ACCESS",
+          state: "ENABLED",
+          reasonCode: null,
+          recordVersion: 1,
+          updatedAt,
+        },
+      ],
+    });
+    const overview = await controller.handle(
+      authenticated("GET", "/admin/settings"),
+    );
+    expect(overview.body).toContain("Gesamtsteuerung");
+    expect(overview.body).toContain("Checkout für neue Bestellungen");
+    expect(overview.body).toContain("Störungsbehebung");
+    expect(overview.body).toContain("Durch Gesamtpause blockiert");
+    expect(overview.body).not.toContain("Unbekannter Status");
+    expect(overview.body).toContain("Website offline schalten");
+    for (const [tab, title] of [
+      ["shop", "Shopbetrieb"],
+      ["benachrichtigungen", "Hinweise und E-Mail"],
+      ["sicherheit", "Konto und Zugriffe"],
+      ["zahlungen", "Zahlungsbetrieb"],
+      ["integrationen", "Lieferantenprozesse"],
+    ]) {
+      const path = `/admin/settings?tab=${tab}`;
+      expect(overview.body).toContain(`href="${path}"`);
+      const view = await controller.handle(authenticated("GET", path));
+      expect(view.statusCode).toBe(200);
+      expect(view.body).toContain(`href="${path}" aria-current="page"`);
+      expect(view.body).toContain(title);
+    }
+    await expect(
+      controller.handle(
+        authenticated("GET", "/admin/settings?tab=shop&tab=zahlungen"),
+      ),
+    ).resolves.toMatchObject({ statusCode: 400 });
+  });
+
+  it("requires owner permission and explicit confirmation to switch the storefront offline or online", async () => {
+    const mutation = new CapturingControlMutation();
+    const path = "/admin/settings/controls/STOREFRONT_ACCESS";
+    const listControls: AdminOperationsRepository["listOperationsControls"] =
+      async () => [
+        {
+          capability: "STOREFRONT_ACCESS",
+          state: "PAUSED",
+          reasonCode: "MAINTENANCE",
+          recordVersion: 2,
+          updatedAt: new Date("2026-09-02T09:00:00Z"),
+        },
+      ];
+    const controller = fixture({ controlMutation: mutation, listControls });
+    const page = await controller.handle(
+      authenticated("GET", "/admin/settings"),
+    );
+    expect(page.body).toContain("Website wieder online schalten");
+    const csrf = required(
+      /action="\/admin\/settings\/controls\/STOREFRONT_ACCESS"[^>]*><input type="hidden" name="csrf" value="([a-f0-9]{64})"/u.exec(
+        page.body,
+      )?.[1],
+    );
+    const fields = {
+      capability: "STOREFRONT_ACCESS",
+      confirm: "CHANGE_OPERATIONS_CONTROL",
+      csrf,
+      desired_state: "ENABLED",
+      expected_version: "2",
+      operation_id: "browser-resume-storefront",
+      reason_code: "",
+    };
+    const auditor = fixture({
+      role: "SECURITY_AUDITOR",
+      controlMutation: mutation,
+      listControls,
+    });
+    const readOnly = await auditor.handle(
+      authenticated("GET", "/admin/settings"),
+    );
+    expect(readOnly.body).toContain("Nur lesend");
+    expect(readOnly.body).not.toContain(`action="${path}"`);
+    await expect(
+      auditor.handle(authenticated("POST", path, { origin }, fields)),
+    ).resolves.toMatchObject({ statusCode: 403 });
+    await expect(
+      controller.handle(
+        authenticated(
+          "POST",
+          path,
+          { origin },
+          {
+            ...fields,
+            desired_state: "PAUSED",
+            reason_code: "SUPPLIER_INCIDENT",
+          },
+        ),
+      ),
+    ).resolves.toMatchObject({ statusCode: 400 });
+    expect(mutation.inputs).toHaveLength(0);
+    const resumed = await controller.handle(
+      authenticated("POST", path, { origin }, fields),
+    );
+    expect(resumed.statusCode).toBe(200);
+    expect(resumed.body).toContain("Website wieder online");
+    const paused = await controller.handle(
+      authenticated(
+        "POST",
+        path,
+        { origin },
+        {
+          ...fields,
+          desired_state: "PAUSED",
+          expected_version: "3",
+          operation_id: "browser-pause-storefront",
+          reason_code: "MAINTENANCE",
+        },
+      ),
+    );
+    expect(paused.statusCode).toBe(200);
+    expect(paused.body).toContain("Website im Wartungsmodus");
+    expect(
+      mutation.inputs.map(({ capability, desiredState }) => [
+        capability,
+        desiredState,
+      ]),
+    ).toEqual([
+      ["STOREFRONT_ACCESS", "ENABLED"],
+      ["STOREFRONT_ACCESS", "PAUSED"],
+    ]);
   });
 
   it("renders semantic icons in the four support KPI cards", async () => {
@@ -2194,6 +2361,9 @@ describe("AdminHttpController", () => {
     const audit = await fixture().handle(authenticated("GET", "/admin/audit"));
     expect(audit.statusCode).toBe(200);
     expect(audit.body).toContain('class="audit-table"');
+    expect(audit.body).toContain("Berliner Zeit");
+    expect(audit.body).toContain('href="/admin/audit">Zurücksetzen</a>');
+    expect(audit.body).toContain("auf dieser Seite");
     expect(audit.body).toContain("Mitarbeiter angelegt");
     expect(audit.body).toContain("Admin-Vorgang");
     expect(audit.body).toContain("Erfolgreich");
@@ -2220,6 +2390,25 @@ describe("AdminHttpController", () => {
     expect(visibleText(detail.body)).not.toMatch(
       /ADMIN_ACCESS|ORDER_VIEW|PROJECT_OWNER|SECURITY_AUDITOR/u,
     );
+  });
+
+  it("accepts real Audit calendar days and rejects normalized or inverted dates", async () => {
+    const controller = fixture({ role: "SECURITY_AUDITOR" });
+    await expect(
+      controller.handle(
+        authenticated("GET", "/admin/audit?from=2028-02-29&to=2028-02-29"),
+      ),
+    ).resolves.toMatchObject({ statusCode: 200 });
+    for (const dates of [
+      "from=2026-02-29",
+      "to=2026-04-31",
+      "from=0000-01-01",
+      "from=2026-04-02&to=2026-04-01",
+    ]) {
+      await expect(
+        controller.handle(authenticated("GET", `/admin/audit?${dates}`)),
+      ).resolves.toMatchObject({ statusCode: 400 });
+    }
   });
 
   it("keeps staff mutations POST-only and exact-origin CSRF-bound", async () => {
@@ -2623,6 +2812,7 @@ const fixture = (
     };
     readonly backendUnavailable?: boolean;
     readonly controlMutation?: AdminOperationsControlMutationPort;
+    readonly listControls?: AdminOperationsRepository["listOperationsControls"];
     readonly customerAccessConfirmed?: boolean;
     readonly emptyFraud?: boolean;
     readonly noFraudHistory?: boolean;
@@ -3015,15 +3205,17 @@ const fixture = (
             },
           ]
         : [],
-    listOperationsControls: async () => [
-      {
-        capability: "PROCUREMENT_CREATE",
-        reasonCode: null,
-        recordVersion: 1,
-        state: "ENABLED",
-        updatedAt: new Date("2026-09-02T09:00:00.000Z"),
-      },
-    ],
+    listOperationsControls:
+      options.listControls ??
+      (async () => [
+        {
+          capability: "PROCUREMENT_CREATE",
+          reasonCode: null,
+          recordVersion: 1,
+          state: "ENABLED",
+          updatedAt: new Date("2026-09-02T09:00:00.000Z"),
+        },
+      ]),
     listProducts: async () => ({
       items: [
         {

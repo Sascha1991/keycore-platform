@@ -141,9 +141,22 @@ describe("German Admin presentation labels", () => {
     expect(adminProductTypeLabel("FUTURE_TYPE")).toBe("Unbekannt");
   });
 
+  it("distinguishes existing session checks from successful and denied logins", () => {
+    expect(adminAuditCodeLabel("ADMIN_AUTHENTICATED")).toBe(
+      "Bestehende Admin-Sitzung geprüft",
+    );
+    expect(adminAuditCodeLabel("ADMIN_PASSWORD_AUTHENTICATED")).toBe(
+      "Passwortanmeldung erfolgreich",
+    );
+    expect(adminAuditCodeLabel("ADMIN_PASSWORD_AUTHENTICATION_DENIED")).toBe(
+      "Passwortanmeldung abgelehnt",
+    );
+  });
+
   it("requires every Admin audit code used by production sources to have a label", () => {
     const productionSources = [
       "../../packages/platform/src/admin/admin-orders.ts",
+      "../../packages/platform/src/admin/admin-password-authentication.ts",
       "../../packages/platform/src/admin/admin-operations.ts",
       "../../packages/platform/src/admin/admin-staff.ts",
       "../postgres/admin-repositories.ts",
@@ -152,6 +165,7 @@ describe("German Admin presentation labels", () => {
       ...adminCapabilities,
       "ADMIN_ACTION",
       "ADMIN_IDENTITY",
+      "ADMIN_PASSWORD_INVALID",
       "ADMIN_PORTAL",
     ]);
     const codes = new Set(

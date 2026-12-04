@@ -929,6 +929,13 @@ export class AdminOperationsService {
     return result;
   }
 
+  public canManageControls(principal: AdminPrincipal): boolean {
+    return (
+      this.controlMutation !== undefined &&
+      hasAdminCapability(principal, "OPERATIONS_CONTROL_MANAGE")
+    );
+  }
+
   public async changeControl(
     principal: AdminPrincipal,
     input: {

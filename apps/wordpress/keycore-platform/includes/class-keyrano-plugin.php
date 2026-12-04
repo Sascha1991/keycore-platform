@@ -15,6 +15,7 @@ final class Plugin
         $account = new Account($bridge);
         $publisher = new Publisher($bridge);
 
+        add_action('init', [(new Maintenance($bridge)), 'guard'], 0);
         add_action('init', [$account, 'register_endpoints']);
         add_action('init', [$publisher, 'maybe_sync'], 20);
         add_filter('woocommerce_account_menu_items', [$account, 'menu_items']);

@@ -32,6 +32,37 @@ const hmacMaterial = [
 ].join("-");
 
 describePostgres("secure admin PostgreSQL persistence", () => {
+  it("filters Audit events by Berlin calendar day across the spring time change", async () => {
+    const database = await initDatabase();
+    try {
+      const before = new Date("2026-03-28T22:59:59Z");
+      const first = new Date("2026-03-28T23:00:00Z");
+      const last = new Date("2026-03-29T21:59:59Z");
+      const after = new Date("2026-03-29T22:00:00Z");
+      await database.query(
+        `INSERT INTO audit_events (event_type, timestamp_utc, actor, correlation_id, entity, environment, outcome, reason_code)
+         SELECT 'AUTH_SECURITY_EVENT', event_time, '{"id":"synthetic-auditor","type":"ADMIN"}',
+           'audit-time-test', '{"id":"admin-portal","type":"ADMIN_PORTAL"}', 'STAGING', 'SUCCEEDED', 'ADMIN_AUTHENTICATED'
+         FROM unnest($1::timestamptz[]) AS events(event_time)`,
+        [[before, first, last, after]],
+      );
+      const repository = new PostgresAdminStaffRepository(database);
+      const filters = { from: "2026-03-29", to: "2026-03-29" };
+      const page = await repository.listAudit({ filters, limit: 1 });
+      expect(page.entries.map((entry) => entry.timestampUtc)).toEqual([last]);
+      if (!page.nextCursor) throw new Error("Expected a second Audit page");
+      const next = await repository.listAudit({
+        filters,
+        limit: 1,
+        after: page.nextCursor,
+      });
+      expect(next.entries.map((entry) => entry.timestampUtc)).toEqual([first]);
+      expect(next.nextCursor).toBeUndefined();
+    } finally {
+      await database.cleanup();
+    }
+  }, 30_000);
+
   it("reports dated financial events by Berlin calendar day without counting replays or unknown partial amounts", async () => {
     const database = await initDatabase();
     try {

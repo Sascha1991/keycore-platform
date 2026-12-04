@@ -6,6 +6,14 @@
   checks, with staging-only validation, HTTP smoke checks, app rollback and
   no automatic migration, reseed or production route.
 
+- Aligned Admin audit date filters with Berlin time and distinguished routine
+  session checks from successful and denied password logins.
+
+- Reorganized Admin settings into six linked workspaces with explicit
+  versioned operations actions and an audited storefront maintenance switch.
+  Migration `038_storefront_access` is required. The initial setting is online;
+  the switch operates only in the configured staging storefront.
+
 - Documented the explicitly authorized accompanying storefront-brand cleanup
   from the retired `KeyPlanet` name to `KeyRaNo`. `KeyCore` remains the backend
   and platform name; this scope extension is intentionally included with the

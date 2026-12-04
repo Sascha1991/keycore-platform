@@ -11,6 +11,7 @@ export const operationsCapabilities = [
   "SUPPLIER_KEY_RETRIEVAL",
   "CUSTOMER_KEY_DELIVERY",
   "SUPPLIER_CLAIM_SUBMISSION",
+  "STOREFRONT_ACCESS",
 ] as const;
 
 export type OperationsCapability = (typeof operationsCapabilities)[number];
@@ -153,7 +154,10 @@ export class OperationsControlService implements OperationsControlGate {
     capability: OperationsCapability,
   ): Promise<OperationsControlGateResult> {
     try {
-      if (capability !== "GLOBAL_COMMERCE_MUTATIONS") {
+      if (
+        capability !== "GLOBAL_COMMERCE_MUTATIONS" &&
+        capability !== "STOREFRONT_ACCESS"
+      ) {
         const global = await this.repository.findControl(
           "GLOBAL_COMMERCE_MUTATIONS",
         );

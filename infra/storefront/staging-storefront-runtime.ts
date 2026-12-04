@@ -88,6 +88,9 @@ export interface StagingStorefrontRuntimeDependencies {
     StagingStorefrontBridgeOptions["sendSupportConfirmation"]
   >;
   readonly promotions?: Pick<PromotionRepository, "quote">;
+  readonly storefrontAvailable?: NonNullable<
+    StagingStorefrontBridgeOptions["storefrontAvailable"]
+  >;
 }
 
 export const createStagingStorefrontRuntime = async (
@@ -201,6 +204,9 @@ export const createStagingStorefrontRuntime = async (
         ],
       ]),
       sharedSecret: config.sharedSecret,
+      ...(dependencies.storefrontAvailable
+        ? { storefrontAvailable: dependencies.storefrontAvailable }
+        : {}),
       ...(dependencies.sendSupportConfirmation
         ? { sendSupportConfirmation: dependencies.sendSupportConfirmation }
         : {}),

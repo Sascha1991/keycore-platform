@@ -32,6 +32,9 @@ function sanitize_key(string $value): string { return trim(strtolower(preg_repla
 function sanitize_text_field(string $value): string { return trim(strip_tags($value)); }
 function wp_kses_post(string $value): string { return strip_tags($value, '<p><strong><em>'); }
 function wp_get_environment_type(): string { return 'staging'; }
+function wp_doing_cron(): bool { return false; }
+function status_header(int $status): void { $GLOBALS['keyrano_http_status'] = $status; }
+function nocache_headers(): void { $GLOBALS['keyrano_nocache'] = true; }
 function get_transient(string $name): false { return false; }
 function set_transient(string $name, string $value, int $ttl): bool { return true; }
 function __(string $value, string $domain): string { return $value; }
@@ -79,6 +82,9 @@ function wp_remote_request(string $url, array $arguments): array
             'finalAmountMinor' => '1040',
             'status' => 'APPLICABLE',
         ];
+    if (str_ends_with($url, '/v1/storefront-status')) {
+        $payload = ['status' => $GLOBALS['keyrano_storefront_state']];
+    }
     $body = json_encode($payload, JSON_UNESCAPED_SLASHES);
     $timestamp = gmdate('c');
     $status = 200;
@@ -622,4 +628,19 @@ assert_true('hidden' === ($second?->state()['data']['visibility'] ?? null), 'Unp
 
 $serialized = serialize($GLOBALS['keyrano_products']);
 assert_true(false === stripos($serialized, 'supplier'), 'Supplier data leaked into WooCommerce product state');
-echo "KeyRaNo WordPress adapter tests passed\n";
+$GLOBALS['keyrano_storefront_state'] = 'ONLINE';
+putenv('KEYRANO_STAGING_STOREFRONT_CONTROL=true');
+$maintenance = new \KeyRaNo\Storefront\Maintenance(new \KeyRaNo\Storefront\Bridge_Client());
+$maintenance->guard();
+assert_true(! isset($GLOBALS['keyrano_http_status']), 'Online storefront should not be interrupted');
+$GLOBALS['keyrano_storefront_state'] = 'MAINTENANCE';
+ob_start();
+register_shutdown_function(static function (): void {
+    $page = (string) ob_get_clean();
+    assert_true(503 === ($GLOBALS['keyrano_http_status'] ?? null), 'Maintenance must return HTTP 503');
+    assert_true(true === ($GLOBALS['keyrano_nocache'] ?? false), 'Maintenance must prohibit caching');
+    assert_true(str_contains($page, 'Wartungsarbeiten') && ! str_contains($page, 'checkout'), 'Expected standalone maintenance page only');
+    echo "KeyRaNo WordPress adapter tests passed\n";
+});
+$maintenance->guard();
+assert_true(false, 'Maintenance must terminate public request rendering');

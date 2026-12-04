@@ -23,6 +23,12 @@ final class Bridge_Client implements Bridge
         return $this->request('GET', '/v1/catalog');
     }
 
+    public function storefront_available(): bool
+    {
+        $status = $this->request('GET', '/v1/storefront-status', timeout: 2);
+        return 200 === ($status['_httpStatus'] ?? null) && 'ONLINE' === ($status['status'] ?? null);
+    }
+
     /** @param array<string, int|string> $command @return array<string, mixed>|null */
     public function checkout(?int $wp_user_id, ?string $customer_id, array $command): ?array
     {
@@ -152,7 +158,8 @@ final class Bridge_Client implements Bridge
         ?int $wp_user_id = null,
         ?string $customer_id = null,
         bool $csrf_verified = false,
-        array $payload = []
+        array $payload = [],
+        int $timeout = 5
     ): ?array {
         if (
             '' === $this->base_url ||
@@ -198,7 +205,7 @@ final class Bridge_Client implements Bridge
             'headers' => $headers,
             'method' => $method,
             'redirection' => 0,
-            'timeout' => 5,
+            'timeout' => $timeout,
         ]);
         if (is_wp_error($response)) {
             return null;
