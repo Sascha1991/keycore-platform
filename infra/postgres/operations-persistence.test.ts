@@ -3,15 +3,20 @@ import { createHash, randomUUID } from "node:crypto";
 import type { QueryResult, QueryResultRow } from "pg";
 import { describe, expect, it } from "vitest";
 
-import { OperationsControlService } from "../../packages/platform/src/operations/operations-controls.js";
+import {
+  OperationsControlService,
+  operationsCapabilities,
+} from "../../packages/platform/src/operations/operations-controls.js";
 import {
   SyntheticRestoreDrillService,
   createBackupInspection,
   type RestoreInspection,
 } from "../../packages/platform/src/operations/backup-restore.js";
 import type { Queryable, TransactionalQueryable } from "./client.js";
+import { loadMigrations } from "./migrations.js";
 import { PostgresOperationsControlRepository } from "./operations-control-repositories.js";
 import { PostgresOperationalMetricFacts } from "./operational-metrics.js";
+import { PostgresAuditEventRepository } from "./repositories.js";
 import { PostgresTestDatabase, quoteIdentifier } from "./test-database.js";
 
 const connectionString = process.env.KEYCORE_TEST_DATABASE_URL;
@@ -20,9 +25,11 @@ const now = new Date("2099-08-28T12:00:00.000Z");
 describe.skipIf(!connectionString)("operations persistence", () => {
   it("seeds all controls and durable initialization history", async () => {
     await withDatabase(async (database) => {
-      await expect(count(database, "operations_controls")).resolves.toBe("6");
+      await expect(count(database, "operations_controls")).resolves.toBe(
+        String(operationsCapabilities.length),
+      );
       await expect(count(database, "operations_control_events")).resolves.toBe(
-        "6",
+        String(operationsCapabilities.length),
       );
       const invalid = database.query(
         "UPDATE operations_controls SET state = 'ENABLED', reason_code = 'MAINTENANCE' WHERE capability = 'PROCUREMENT_CREATE'",
@@ -51,7 +58,7 @@ describe.skipIf(!connectionString)("operations persistence", () => {
         recreated.changeControl(change("ENABLED", 1, "resume-stale", null)),
       ).resolves.toEqual({ code: "STALE_VERSION", status: "FAILED" });
       await expect(count(database, "operations_control_events")).resolves.toBe(
-        "7",
+        String(operationsCapabilities.length + 1),
       );
     });
   });
@@ -77,6 +84,79 @@ describe.skipIf(!connectionString)("operations persistence", () => {
         reasonCode: "OPERATIONS_CONTROL_PAUSED",
         status: "DENIED",
       });
+    });
+  });
+
+  it("persists and reverses the storefront pause independently with durable history", async () => {
+    await withDatabase(async (database) => {
+      const migration = (await loadMigrations()).find(
+        ({ version }) => version === "038",
+      );
+      if (!migration) throw new Error("Expected storefront access migration");
+      const operations = service(database);
+      await expect(operations.evaluate("STOREFRONT_ACCESS")).resolves.toEqual({
+        status: "ALLOWED",
+      });
+      await expect(
+        operations.changeControl({
+          ...change("PAUSED", 1, "storefront-offline"),
+          capability: "STOREFRONT_ACCESS",
+        }),
+      ).resolves.toMatchObject({
+        status: "UPDATED",
+        control: { state: "PAUSED", recordVersion: 2 },
+      });
+      const restarted = service(database);
+      try {
+        await expect(restarted.evaluate("STOREFRONT_ACCESS")).resolves.toEqual({
+          reasonCode: "OPERATIONS_CONTROL_PAUSED",
+          status: "DENIED",
+        });
+        await expect(restarted.evaluate("CHECKOUT_CREATE")).resolves.toEqual({
+          status: "ALLOWED",
+        });
+        await expect(database.query(migration.downSql)).rejects.toThrow(
+          "Storefront maintenance must be ended explicitly before rollback",
+        );
+      } finally {
+        await expect(
+          restarted.changeControl({
+            ...change("ENABLED", 2, "storefront-online", null),
+            capability: "STOREFRONT_ACCESS",
+          }),
+        ).resolves.toMatchObject({
+          status: "UPDATED",
+          control: { state: "ENABLED", recordVersion: 3 },
+        });
+      }
+      await expect(restarted.evaluate("STOREFRONT_ACCESS")).resolves.toEqual({
+        status: "ALLOWED",
+      });
+      const history = await database.query<{ event_type: string }>(
+        "SELECT event_type FROM operations_control_events WHERE capability='STOREFRONT_ACCESS'",
+      );
+      expect(history.rows.map(({ event_type }) => event_type).sort()).toEqual([
+        "CONTROL_INITIALIZED",
+        "CONTROL_PAUSED",
+        "CONTROL_RESUMED",
+      ]);
+      const audit = await database.query<{ event_type: string }>(
+        "SELECT event_type FROM audit_events WHERE entity->>'id'='STOREFRONT_ACCESS'",
+      );
+      expect(audit.rows.map(({ event_type }) => event_type).sort()).toEqual([
+        "OPERATIONS_CONTROL_PAUSED",
+        "OPERATIONS_CONTROL_RESUMED",
+      ]);
+      await database.query("BEGIN");
+      try {
+        await database.query(migration.downSql);
+        await expect(count(database, "operations_controls")).resolves.toBe(
+          String(operationsCapabilities.length - 1),
+        );
+        await expect(count(database, "audit_events")).resolves.toBe("2");
+      } finally {
+        await database.query("ROLLBACK");
+      }
     });
   });
 
@@ -282,6 +362,7 @@ const service = (database: PostgresTestDatabase): OperationsControlService =>
       new TestTransactionBoundary(database),
     ),
     {
+      audit: new PostgresAuditEventRepository(database),
       authority: {
         authorize: async () => ({
           actorReference: "operations-postgres-test",

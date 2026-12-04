@@ -260,7 +260,7 @@ export class AdminHttpController {
       if (request.method === "GET" && request.path === "/admin/reports/export")
         return await this.reports(principal, request.query, true);
       if (request.method === "GET" && request.path === "/admin/settings")
-        return await this.settings(principal);
+        return await this.settings(principal, request.query);
       if (request.method === "GET" && request.path === "/admin/notifications")
         return await this.notifications(principal);
       const customerDetailMatch =
@@ -1900,25 +1900,36 @@ export class AdminHttpController {
 
   private async settings(
     principal: AdminPrincipal,
+    query: URLSearchParams,
   ): Promise<AdminHttpResponse> {
-    const result = await this.requireOperations().controls(
+    rejectDuplicateParameters(query, ["tab"]);
+    const tab = optional(query, "tab") ?? "betrieb";
+    if (!isSettingsTab(tab)) throw new AdminAccessError("ADMIN_INPUT_INVALID");
+    const operations = this.requireOperations();
+    const result = await operations.controls(
       principal,
       newAdminCorrelationId(),
     );
     return this.render(
       200,
-      settingsContent(result, principal, (capability) => {
-        const path = `/admin/settings/controls/${capability}`;
-        return {
-          csrf: createAdminCsrf(
-            principal,
-            "POST",
+      settingsContent(
+        result,
+        tab,
+        principal,
+        operations.canManageControls(principal),
+        (capability) => {
+          const path = `/admin/settings/controls/${capability}`;
+          return {
+            csrf: createAdminCsrf(
+              principal,
+              "POST",
+              path,
+              this.config.csrfSecret,
+            ),
             path,
-            this.config.csrfSecret,
-          ),
-          path,
-        };
-      }),
+          };
+        },
+      ),
       principal,
     );
   }
@@ -1964,10 +1975,16 @@ export class AdminHttpController {
       );
     const desiredState = request.form.get("desired_state");
     const expectedVersion = Number(request.form.get("expected_version"));
+    const reason = request.form.get("reason_code") ?? "";
     if (
       (desiredState !== "PAUSED" && desiredState !== "ENABLED") ||
       !Number.isSafeInteger(expectedVersion) ||
-      expectedVersion <= 0
+      expectedVersion <= 0 ||
+      (desiredState === "PAUSED"
+        ? capability === "STOREFRONT_ACCESS"
+          ? reason !== "MAINTENANCE"
+          : !isControlPauseReason(reason)
+        : reason !== "")
     )
       return this.render(
         400,
@@ -1983,7 +2000,7 @@ export class AdminHttpController {
         operationId: request.form.get("operation_id") ?? "",
         reasonCode:
           desiredState === "PAUSED"
-            ? (request.form.get("reason_code") as OperationsControlReasonCode)
+            ? (reason as OperationsControlReasonCode)
             : null,
       },
       newAdminCorrelationId(),
@@ -1994,9 +2011,17 @@ export class AdminHttpController {
         `<header class="page-heading"><p>Betriebssteuerung</p><h1>Änderung nicht möglich</h1></header><div class="notice notice-warning"><strong>Sicherer Zustand beibehalten</strong><p>Die Betriebssteuerung wurde nicht geändert. Lade die Einstellungen neu und prüfe den aktuellen Zustand.</p></div><p><a href="/admin/settings">Zurück zu Einstellungen</a></p>`,
         principal,
       );
+    const heading =
+      capability === "STOREFRONT_ACCESS"
+        ? result.control.state === "PAUSED"
+          ? "Website im Wartungsmodus"
+          : "Website wieder online"
+        : result.control.state === "PAUSED"
+          ? "Funktion pausiert"
+          : "Funktion fortgesetzt";
     return this.render(
       200,
-      `<header class="page-heading"><p>Betriebssteuerung</p><h1>${result.control.state === "PAUSED" ? "Funktion pausiert" : "Funktion fortgesetzt"}</h1></header><div class="notice notice-success"><strong>${escapeHtml(operationalLabel(result.control.capability))}</strong><p>Der neue Zustand wurde versionsgeschützt gespeichert und revisionssicher protokolliert.</p></div><p><a href="/admin/settings">Zurück zu Einstellungen</a></p>`,
+      `${pageActionBar(heading, "Betriebssteuerung")}<div class="notice notice-success"><strong>${escapeHtml(operationalLabel(result.control.capability))}</strong><p>Der neue Zustand wurde gespeichert und protokolliert.</p></div><p><a href="/admin/settings${capability === "STOREFRONT_ACCESS" ? "#settings-maintenance" : ""}">Zurück zu Einstellungen</a></p>`,
       principal,
     );
   }
@@ -2408,7 +2433,7 @@ const page = (
   additionalHeaders: Readonly<Record<string, string>> = {},
   csrfSecret?: string,
 ): AdminHttpResponse => ({
-  body: `<!doctype html><html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>KeyRaNo Admin</title><link rel="stylesheet" href="/admin/assets/admin.css?v=1.1.36"></head><body>${principal ? shell(content, principal, requiredSecret(csrfSecret)) : `<main class="standalone">${content}</main>`}</body></html>`,
+  body: `<!doctype html><html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>KeyRaNo Admin</title><link rel="stylesheet" href="/admin/assets/admin.css?v=1.1.38"></head><body>${principal ? shell(content, principal, requiredSecret(csrfSecret)) : `<main class="standalone">${content}</main>`}</body></html>`,
   headers: securityHeaders(additionalHeaders),
   statusCode,
 });
@@ -4617,24 +4642,235 @@ const notificationDetail = (item: AdminNotificationItem): string =>
     ? item.detail
     : item.detail.split(" · ").map(operationalLabel).join(" · ");
 
+const controlPauseReasonLabels = {
+  MAINTENANCE: "Wartung",
+  INCIDENT_RESPONSE: "Störungsbehebung",
+  SUPPLIER_INCIDENT: "Lieferantenstörung",
+  SECURITY_INCIDENT: "Sicherheitsvorfall",
+  MANUAL_OPERATIONS_PAUSE: "Manuelle Pause",
+} as const satisfies Readonly<Record<OperationsControlReasonCode, string>>;
+const isControlPauseReason = (
+  reason: string,
+): reason is OperationsControlReasonCode =>
+  Object.hasOwn(controlPauseReasonLabels, reason);
+
+const settingsTabs = {
+  betrieb: "Betrieb",
+  shop: "Shop",
+  benachrichtigungen: "Benachrichtigungen",
+  sicherheit: "Sicherheit",
+  zahlungen: "Zahlungen",
+  integrationen: "Integrationen",
+} as const;
+type SettingsTab = keyof typeof settingsTabs;
+const isSettingsTab = (value: string): value is SettingsTab =>
+  Object.hasOwn(settingsTabs, value);
+
 const settingsContent = (
   controls: readonly AdminOperationsControlSummary[],
+  tab: SettingsTab,
   principal: AdminPrincipal,
-  form: (capability: string) => {
+  canManage: boolean,
+  form: (capability: AdminOperationsControlSummary["capability"]) => {
     readonly path: string;
     readonly csrf: string;
   },
 ): string => {
-  const canManage = hasAdminCapability(principal, "OPERATIONS_CONTROL_MANAGE");
-  return `${pageActionBar("Einstellungen", "Systemzustände und freigegebene betriebliche Steuerungen verwalten.")}<nav class="section-tabs" aria-label="Einstellungsbereiche"><a href="/admin/settings" aria-current="page">Betrieb</a><span aria-disabled="true">Shop</span><span aria-disabled="true">Benachrichtigungen</span><span aria-disabled="true">Sicherheit</span><span aria-disabled="true">Zahlungen</span><span aria-disabled="true">Integrationen</span></nav><div class="workspace-grid"><section class="content-section"><div class="section-heading"><h2>Betriebssteuerungen</h2><span>${canManage ? "Versionsgeschützte Notfallsteuerung" : "Nur lesend"}</span></div>${controls.length === 0 ? emptyState("Keine Betriebssteuerungen verfügbar", "Der sichere Konfigurationszustand konnte nicht dargestellt werden.") : `<div class="table-wrap"><table class="operations-table"><thead><tr><th>Funktion</th><th>Status</th><th>Grund</th><th>Version</th><th>Aktualisiert</th>${canManage ? "<th>Aktion</th>" : ""}</tr></thead><tbody>${controls.map((item) => `<tr><td data-label="Funktion">${escapeHtml(operationalLabel(item.capability))}</td><td data-label="Status"><span class="status status-${item.state.toLowerCase()}">${escapeHtml(operationalLabel(item.state))}</span></td><td data-label="Grund">${escapeHtml(item.reasonCode ? operationalLabel(item.reasonCode) : "Keiner")}</td><td data-label="Version">${item.recordVersion}</td><td data-label="Aktualisiert">${escapeHtml(formatDate(item.updatedAt))}</td>${canManage ? `<td data-label="Aktion">${controlForm(item, form(item.capability))}</td>` : ""}</tr>`).join("")}</tbody></table></div>`}</section><aside class="workspace-stack"><section class="content-section"><div class="section-heading"><h2>Sichere Konfigurationsgrenze</h2></div><p>Deployment-, Provider- und Secret-Konfiguration wird nicht im Browser bearbeitet. Dieser Bereich zeigt ausschließlich freigegebene betriebliche Zustände.</p></section><section class="content-section"><div class="section-heading"><h2>Weitere Bereiche</h2></div><nav class="quick-links"><span>Shop-Einstellungen <small>Nicht angebunden</small></span><span>Zahlungsmethoden <small>Deployment-gesteuert</small></span><span>Systemstatus <small>Kein Browser-Schreibzugriff</small></span></nav></section></aside></div>`;
+  const global = controls.find(
+    (control) => control.capability === "GLOBAL_COMMERCE_MUTATIONS",
+  );
+  const storefront = controls.find(
+    ({ capability }) => capability === "STOREFRONT_ACCESS",
+  );
+  const individual = controls.filter(
+    (control) => control !== global && control !== storefront,
+  );
+  const mode = canManage ? "Versionsgeschützte Notfallsteuerung" : "Nur lesend";
+  const nav = `<nav class="section-tabs settings-tabs" aria-label="Einstellungsbereiche">${Object.entries(
+    settingsTabs,
+  )
+    .map(
+      ([key, label]) =>
+        `<a href="/admin/settings${key === "betrieb" ? "" : `?tab=${key}`}"${key === tab ? ' aria-current="page"' : ""}>${label}</a>`,
+    )
+    .join("")}</nav>`;
+  const header = `${pageActionBar("Einstellungen", settingsTabs[tab])}${nav}`;
+  const storefrontLabel =
+    storefront?.state === "ENABLED"
+      ? "Online"
+      : storefront?.state === "PAUSED"
+        ? "Wartungsmodus"
+        : "Nicht verfügbar";
+  if (tab !== "betrieb") {
+    return (
+      header +
+      settingsTopic(
+        tab,
+        principal,
+        storefrontLabel,
+        individual,
+        global?.state === "PAUSED",
+      )
+    );
+  }
+  const globalSection = global
+    ? `<section class="content-section settings-global" aria-labelledby="settings-global-heading"><div><h2 id="settings-global-heading">Gesamtsteuerung</h2>${operationsStateBadge(global.state)}<dl class="settings-control-meta"><div><dt>Grund</dt><dd>${escapeHtml(controlPauseReasonLabel(global.reasonCode))}</dd></div><div><dt>Version</dt><dd>${global.recordVersion}</dd></div><div><dt>Aktualisiert</dt><dd>${controlTimestamp(global.updatedAt)}</dd></div></dl></div>${canManage ? controlForm(global, form(global.capability)) : ""}</section>`
+    : `<section class="content-section settings-global" aria-labelledby="settings-global-heading"><div><h2 id="settings-global-heading">Gesamtsteuerung</h2>${emptyState("Gesamtzustand nicht verfügbar", "Die abhängigen Betriebsfunktionen sind nicht zur Ausführung freigegeben.")}</div></section>`;
+  const rows = individual.map((item) => {
+    const blocked = item.state === "ENABLED" && global?.state === "PAUSED";
+    return `<tr><td data-label="Funktion"><strong>${escapeHtml(operationalLabel(item.capability))}</strong></td><td data-label="Status"><span class="cell-stack">${operationsStateBadge(item.state)}${blocked ? '<small class="settings-blocked">Durch Gesamtpause blockiert</small>' : ""}</span></td><td data-label="Grund">${escapeHtml(controlPauseReasonLabel(item.reasonCode))}</td><td data-label="Version">${item.recordVersion}</td><td data-label="Aktualisiert">${controlTimestamp(item.updatedAt)}</td>${canManage ? `<td data-label="Aktion">${controlForm(item, form(item.capability))}</td>` : ""}</tr>`;
+  });
+  const inventory = rows.length
+    ? `<div class="table-wrap"><table class="operations-table settings-table"><thead><tr><th scope="col">Funktion</th><th scope="col">Status</th><th scope="col">Grund</th><th scope="col">Version</th><th scope="col">Aktualisiert</th>${canManage ? '<th scope="col">Aktion</th>' : ""}</tr></thead><tbody>${rows.join("")}</tbody></table></div>`
+    : emptyState(
+        "Keine einzelnen Betriebssteuerungen verfügbar",
+        "Für diesen Stand liegen keine einzelnen Steuerungen vor.",
+      );
+  const maintenance = `<section class="content-section settings-global settings-maintenance" id="settings-maintenance" aria-labelledby="settings-maintenance-heading"><div><h2 id="settings-maintenance-heading">Wartungsmodus der Website</h2><p><strong>${storefrontLabel}</strong></p><p class="muted">Im Wartungsmodus ersetzt eine Wartungsseite den öffentlichen Shop. Das Admin-Panel bleibt erreichbar.</p>${storefront ? `<p class="muted">Version ${storefront.recordVersion} · ${controlTimestamp(storefront.updatedAt)}</p>` : ""}</div>${storefront && canManage ? controlForm(storefront, form(storefront.capability)) : ""}</section>`;
+  return `${header}<div class="settings-workspace">${globalSection}<section class="content-section settings-controls" aria-labelledby="settings-controls-heading"><div class="section-heading"><h2 id="settings-controls-heading">Betriebssteuerungen</h2><span>${mode}</span></div>${inventory}</section>${maintenance}</div>`;
 };
+
+const settingsTopic = (
+  tab: Exclude<SettingsTab, "betrieb">,
+  principal: AdminPrincipal,
+  storefrontLabel: string,
+  controls: readonly AdminOperationsControlSummary[],
+  globallyPaused: boolean,
+): string => {
+  const state = (
+    capability: AdminOperationsControlSummary["capability"],
+  ): string => {
+    const control = controls.find(
+      (candidate) => candidate.capability === capability,
+    );
+    return !control
+      ? "Nicht verfügbar"
+      : control.state === "ENABLED" && globallyPaused
+        ? "Durch Gesamtpause blockiert"
+        : operationalLabel(control.state);
+  };
+  const link = (
+    href: string,
+    label: string,
+    capability?: AdminCapability,
+  ): string =>
+    !capability || hasAdminCapability(principal, capability)
+      ? `<a class="button-quiet" href="${href}">${label} ${icon("arrow")}</a>`
+      : "";
+  const topics = {
+    shop: {
+      title: "Shopbetrieb",
+      rows:
+        detailRow("Öffentliche Website", storefrontLabel) +
+        detailRow("Neue Checkouts", state("CHECKOUT_CREATE")),
+      links:
+        link("/admin/settings#settings-maintenance", "Wartungsmodus") +
+        link("/admin/catalog", "Produkte / Katalog", "CATALOG_VIEW") +
+        link("/admin/discounts", "Rabatte &amp; Kampagnen", "PROMOTION_VIEW"),
+    },
+    benachrichtigungen: {
+      title: "Hinweise und E-Mail",
+      rows:
+        detailRow("Operative Hinweise", "Nach Berechtigung") +
+        detailRow("Staging-E-Mails", "Test-Postfach, kein externer Versand"),
+      links:
+        link("/admin/notifications", "Benachrichtigungen öffnen") +
+        link("/admin/support", "Support", "SUPPORT_VIEW"),
+    },
+    sicherheit: {
+      title: "Konto und Zugriffe",
+      rows:
+        detailRow(
+          "Aktuelle Rolle",
+          principal.roles.map(adminRoleLabel).join(", "),
+        ) +
+        detailRow(
+          "Aktuelle Sitzung",
+          principal.assurance === "MFA"
+            ? "Mehrfaktor bestätigt"
+            : "Staging-Anmeldung",
+        ) +
+        detailRow("Sitzung gültig bis", formatDate(principal.expiresAt)),
+      links:
+        link("/admin/staff", "Mitarbeiter &amp; Rollen", "STAFF_VIEW") +
+        link("/admin/audit", "Audit-Protokoll", "AUDIT_VIEW"),
+    },
+    zahlungen: {
+      title: "Zahlungsbetrieb",
+      rows:
+        detailRow("Umgebung", "Staging") +
+        detailRow("Zahlungsmodus", "Testbetrieb") +
+        detailRow("Neue Checkouts", state("CHECKOUT_CREATE")),
+      links:
+        link("/admin/finance", "Finanzen", "FINANCE_VIEW") +
+        link(
+          "/admin/settings#settings-controls-heading",
+          "Betriebssteuerungen",
+        ),
+    },
+    integrationen: {
+      title: "Lieferantenprozesse",
+      rows:
+        detailRow("Beschaffung", state("PROCUREMENT_CREATE")) +
+        detailRow("Schlüsselabruf", state("SUPPLIER_KEY_RETRIEVAL")) +
+        detailRow("Reklamationen", state("SUPPLIER_CLAIM_SUBMISSION")),
+      links:
+        link(
+          "/admin/suppliers",
+          "Lieferanten &amp; Integrationen",
+          "SUPPLIER_VIEW",
+        ) +
+        link(
+          "/admin/settings#settings-controls-heading",
+          "Betriebssteuerungen",
+        ),
+    },
+  } as const;
+  const topic = topics[tab];
+  return `<section class="content-section settings-topic" aria-labelledby="settings-topic-heading"><div class="section-heading"><h2 id="settings-topic-heading">${topic.title}</h2></div><div class="settings-topic-details">${topic.rows}</div>${topic.links ? `<div class="settings-topic-links">${topic.links}</div>` : ""}</section>`;
+};
+
+const controlPauseReasonLabel = (reason: string | null): string =>
+  !reason
+    ? "Keiner"
+    : isControlPauseReason(reason)
+      ? controlPauseReasonLabels[reason]
+      : "Unbekannter Grund";
+
+const operationsStateBadge = (
+  state: AdminOperationsControlSummary["state"],
+): string =>
+  `<span class="status ${state === "PAUSED" ? "status-pending" : "status-active"}">${escapeHtml(operationalLabel(state))}</span>`;
+
+const controlTimestamp = (date: Date): string =>
+  `<time datetime="${date.toISOString()}">${escapeHtml(formatDate(date))}</time>`;
 
 const controlForm = (
   control: AdminOperationsControlSummary,
   target: { readonly path: string; readonly csrf: string },
 ): string => {
   const pause = control.state === "ENABLED";
-  return `<form class="control-form" method="post" action="${escapeHtml(target.path)}"><input type="hidden" name="csrf" value="${escapeHtml(target.csrf)}"><input type="hidden" name="capability" value="${escapeHtml(control.capability)}"><input type="hidden" name="desired_state" value="${pause ? "PAUSED" : "ENABLED"}"><input type="hidden" name="expected_version" value="${control.recordVersion}"><input type="hidden" name="operation_id" value="${escapeHtml(newAdminCorrelationId())}"><input type="hidden" name="confirm" value="CHANGE_OPERATIONS_CONTROL"><label>${pause ? "Grund" : "Bestätigung"}${pause ? `<select name="reason_code" required><option value="MAINTENANCE">Wartung</option><option value="INCIDENT_RESPONSE">Störungsbehebung</option><option value="SUPPLIER_INCIDENT">Lieferantenstörung</option><option value="SECURITY_INCIDENT">Sicherheitsvorfall</option><option value="MANUAL_OPERATIONS_PAUSE">Manuelle Pause</option></select>` : '<input type="hidden" name="reason_code" value=""><span>Aktivierung nach Prüfung</span>'}</label><button class="${pause ? "button-warning" : "button-secondary"}" type="submit">${pause ? "Pausieren" : "Fortsetzen"}</button></form>`;
+  const maintenance = control.capability === "STOREFRONT_ACCESS";
+  const action = maintenance
+    ? pause
+      ? "Website offline schalten"
+      : "Website wieder online schalten"
+    : pause
+      ? "Pausieren"
+      : "Fortsetzen";
+  const reasons = maintenance
+    ? `<input type="hidden" name="reason_code" value="${pause ? "MAINTENANCE" : ""}">`
+    : pause
+      ? `<label>Grund<select name="reason_code" required><option value="" selected disabled>Grund wählen</option>${Object.entries(
+          controlPauseReasonLabels,
+        )
+          .map(
+            ([code, label]) =>
+              `<option value="${code}">${escapeHtml(label)}</option>`,
+          )
+          .join("")}</select></label>`
+      : '<input type="hidden" name="reason_code" value="">';
+  return `<details class="settings-control-action"><summary>${action}<span class="sr-only">: ${escapeHtml(operationalLabel(control.capability))}</span></summary><form class="control-form" method="post" action="${escapeHtml(target.path)}"><input type="hidden" name="csrf" value="${escapeHtml(target.csrf)}"><input type="hidden" name="capability" value="${escapeHtml(control.capability)}"><input type="hidden" name="desired_state" value="${pause ? "PAUSED" : "ENABLED"}"><input type="hidden" name="expected_version" value="${control.recordVersion}"><input type="hidden" name="operation_id" value="${escapeHtml(newAdminCorrelationId())}">${reasons}<label class="control-confirm"><input type="checkbox" name="confirm" value="CHANGE_OPERATIONS_CONTROL" required><span>${action} bestätigen</span></label><button class="${pause ? "button-warning" : "button-secondary"}" type="submit">${action}</button></form></details>`;
 };
 
 const emptyState = (title: string, body: string): string =>
@@ -4685,11 +4921,13 @@ const operationalLabel = (value: string): string => {
     CUSTOMER: "Kunde",
     CUSTOMER_ACTION_REQUIRED: "Kundenaktion erforderlich",
     CUSTOMER_KEY_DELIVERY: "Kundenzustellung",
+    CHECKOUT_CREATE: "Checkout für neue Bestellungen",
     DUPLICATE_REQUEST: "Doppelte Anfrage",
     DLC: "Zusatzinhalt",
     ENABLED: "Aktiviert",
     GAME: "Spiel",
     GIFT_CARD: "Geschenkkarte",
+    GLOBAL_COMMERCE_MUTATIONS: "Gesamtsteuerung",
     HIGH: "Hoch",
     INFORMATION_PROVIDED: "Information bereitgestellt",
     IN_PROGRESS: "In Bearbeitung",
@@ -4718,6 +4956,7 @@ const operationalLabel = (value: string): string => {
     RESOLVED: "Gelöst",
     RUNNING: "Läuft",
     SOFTWARE: "Software",
+    STOREFRONT_ACCESS: "Wartungsmodus der Website",
     SUCCEEDED: "Erfolgreich",
     SUBSCRIPTION: "Abonnement",
     SUPPLIER_CLAIM_SUBMISSION: "Lieferantenreklamation senden",
@@ -5081,7 +5320,7 @@ const auditContent = (
         return `<a class="pagination" href="/admin/audit?${escapeHtml(value.toString())}">Weitere Einträge</a>`;
       })()
     : "";
-  return `<header class="page-heading"><p>Sicherheitsnachweise</p><h1>Audit-Protokoll</h1></header><form class="filter-bar audit-filter" method="get" action="/admin/audit"><label>Von<input type="date" name="from" value="${escapeHtml(query.get("from") ?? "")}"></label><label>Bis<input type="date" name="to" value="${escapeHtml(query.get("to") ?? "")}"></label><label>Ereignistyp<input name="event_type" maxlength="100" value="${escapeHtml(query.get("event_type") ?? "")}"></label><label>Ergebnis<select name="outcome"><option value="">Alle</option>${(["SUCCEEDED", "FAILED", "DENIED"] as const).map((value) => `<option value="${value}"${query.get("outcome") === value ? " selected" : ""}>${escapeHtml(adminAuditOutcomeLabel(value))}</option>`).join("")}</select></label><label>Ausgeführt-von-ID<input name="actor_id" maxlength="36" value="${escapeHtml(query.get("actor_id") ?? "")}"></label><label>Ziel-ID<input name="entity_id" maxlength="36" value="${escapeHtml(query.get("entity_id") ?? "")}"></label><label>Vorgangscode<input name="reason_code" maxlength="100" value="${escapeHtml(query.get("reason_code") ?? "")}"></label><button type="submit">Filtern</button></form><section class="content-section audit-section"><div class="section-heading"><h2>Einträge</h2><span>${entries.length} Ergebnisse</span></div>${rows}${next}</section>`;
+  return `${pageActionBar("Audit-Protokoll", "Sicherheitsnachweise · Berliner Zeit")}<form class="filter-bar audit-filter" aria-label="Audit-Filter" method="get" action="/admin/audit"><label>Von<input type="date" name="from" value="${escapeHtml(query.get("from") ?? "")}"></label><label>Bis<input type="date" name="to" value="${escapeHtml(query.get("to") ?? "")}"></label><label>Ereignistyp<input name="event_type" maxlength="100" value="${escapeHtml(query.get("event_type") ?? "")}"></label><label>Ergebnis<select name="outcome"><option value="">Alle</option>${(["SUCCEEDED", "FAILED", "DENIED"] as const).map((value) => `<option value="${value}"${query.get("outcome") === value ? " selected" : ""}>${escapeHtml(adminAuditOutcomeLabel(value))}</option>`).join("")}</select></label><label>Ausgeführt-von-ID<input name="actor_id" maxlength="36" value="${escapeHtml(query.get("actor_id") ?? "")}"></label><label>Ziel-ID<input name="entity_id" maxlength="36" value="${escapeHtml(query.get("entity_id") ?? "")}"></label><label>Vorgangscode<input name="reason_code" maxlength="100" value="${escapeHtml(query.get("reason_code") ?? "")}"></label><div class="audit-filter-actions"><button type="submit">${icon("filter")} Filtern</button><a class="button-quiet" href="/admin/audit">Zurücksetzen</a></div></form><section class="content-section audit-section"><div class="section-heading"><h2>Einträge</h2><span>${entries.length} ${entries.length === 1 ? "Eintrag" : "Einträge"} auf dieser Seite</span></div>${rows}${next}</section>`;
 };
 const roleOptions = (selected?: AdminRole | null): string =>
   adminRoles

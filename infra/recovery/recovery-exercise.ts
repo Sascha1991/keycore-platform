@@ -39,8 +39,8 @@ import { loadMigrations } from "../postgres/migrations.js";
 import { PostgresOperationsControlRepository } from "../postgres/operations-control-repositories.js";
 import { PostgresOrderRepository } from "../postgres/order-repositories.js";
 
-const expectedMigrationBaseline = "037";
-const expectedMigrationCount = 37;
+const expectedMigrationBaseline = "038";
+const expectedMigrationCount = 38;
 const requiredTables = [
   "admin_identities",
   "admin_permission_grants",
@@ -705,9 +705,9 @@ const postRestoreInvariantAudit = async (
 ): Promise<Readonly<Record<string, number>>> => {
   const queries = {
     activeEmergencyControlsLost: `SELECT CASE WHEN
-      (SELECT count(*) FROM operations_controls) = 6
-      AND (SELECT count(*) FROM operations_controls WHERE state='PAUSED') = 4
-      AND (SELECT count(*) FROM operations_control_events WHERE event_type='CONTROL_PAUSED') = 6
+      (SELECT count(*) FROM operations_controls) = 7
+      AND (SELECT count(*) FROM operations_controls WHERE state='PAUSED') = 5
+      AND (SELECT count(*) FROM operations_control_events WHERE event_type='CONTROL_PAUSED') = 7
       AND (SELECT count(*) FROM operations_control_events WHERE event_type='CONTROL_RESUMED') = 2
       THEN 0 ELSE 1 END AS count`,
     brokenHistoryReferences:

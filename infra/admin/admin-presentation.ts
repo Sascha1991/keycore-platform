@@ -192,6 +192,8 @@ export const adminAuditEventTypeLabels = {
   KEY_REVEALED: "Produktschlüssel angezeigt",
   KEY_REWRAPPED: "Produktschlüssel neu verschlüsselt",
   KEY_STORED: "Produktschlüssel gespeichert",
+  OPERATIONS_CONTROL_PAUSED: "Betriebsfunktion pausiert",
+  OPERATIONS_CONTROL_RESUMED: "Betriebsfunktion fortgesetzt",
   PRICE_GATE_CHANGED: "Preisfreigabe geändert",
   REGION_DECISION_CHANGED: "Regionsentscheidung geändert",
   SUPPLIER_FALLBACK_BLOCKED: "Lieferantenwechsel blockiert",
@@ -223,6 +225,12 @@ export const knownAdminAuditCodes = [
   "ADMIN_ORDER_LIST_VIEWED",
   "ADMIN_ORDER_VIEW_DENIED",
   "ADMIN_OPERATIONS_CONTROLS_VIEWED",
+  "OPERATIONS_CONTROL_RESUMED",
+  "MAINTENANCE",
+  "INCIDENT_RESPONSE",
+  "SUPPLIER_INCIDENT",
+  "SECURITY_INCIDENT",
+  "MANUAL_OPERATIONS_PAUSE",
   "ADMIN_NOTIFICATIONS_VIEWED",
   "ADMIN_PERMISSION_GRANTED",
   "ADMIN_PERMISSION_REVOKED",
@@ -237,6 +245,7 @@ export const knownAdminAuditCodes = [
   "ADMIN_ROLE_CHANGED",
   "ADMIN_ROLE_ASSIGNMENT_DENIED",
   "ADMIN_PASSWORD_AUTHENTICATED",
+  "ADMIN_PASSWORD_AUTHENTICATION_DENIED",
   "ADMIN_PRODUCTS_VIEWED",
   "ADMIN_REPORTS_VIEWED",
   "ADMIN_REPORTS_EXPORTED",
@@ -270,7 +279,7 @@ export const adminAuditCodeLabels = {
   FRAUD_REVIEW_REJECTED: "Betrugsprüfung abgelehnt",
   ADMIN_ACCESS_DENIED: "Admin-Zugriff abgelehnt",
   ADMIN_AUDIT_VIEWED: "Audit-Protokoll aufgerufen",
-  ADMIN_AUTHENTICATED: "Admin-Anmeldung erfolgreich",
+  ADMIN_AUTHENTICATED: "Bestehende Admin-Sitzung geprüft",
   ADMIN_DASHBOARD_VIEWED: "Übersicht aufgerufen",
   ADMIN_CUSTOMER_DETAIL_VIEWED: "Kundendetail aufgerufen",
   ADMIN_CUSTOMERS_VIEWED: "Kundenliste aufgerufen",
@@ -289,6 +298,12 @@ export const adminAuditCodeLabels = {
   ADMIN_ORDER_LIST_VIEWED: "Bestellliste aufgerufen",
   ADMIN_ORDER_VIEW_DENIED: "Bestellzugriff abgelehnt",
   ADMIN_OPERATIONS_CONTROLS_VIEWED: "Betriebssteuerungen aufgerufen",
+  OPERATIONS_CONTROL_RESUMED: "Betriebsfunktion fortgesetzt",
+  MAINTENANCE: "Wartung",
+  INCIDENT_RESPONSE: "Störungsbehebung",
+  SUPPLIER_INCIDENT: "Lieferantenstörung",
+  SECURITY_INCIDENT: "Sicherheitsvorfall",
+  MANUAL_OPERATIONS_PAUSE: "Manuelle Pause",
   ADMIN_NOTIFICATIONS_VIEWED: "Benachrichtigungen aufgerufen",
   ADMIN_PERMISSION_GRANTED: "Berechtigung erteilt",
   ADMIN_PERMISSION_REVOKED: "Berechtigung widerrufen",
@@ -303,6 +318,7 @@ export const adminAuditCodeLabels = {
   ADMIN_ROLE_CHANGED: "Mitarbeiterrolle geändert",
   ADMIN_ROLE_ASSIGNMENT_DENIED: "Rollenzuweisung abgelehnt",
   ADMIN_PASSWORD_AUTHENTICATED: "Passwortanmeldung erfolgreich",
+  ADMIN_PASSWORD_AUTHENTICATION_DENIED: "Passwortanmeldung abgelehnt",
   ADMIN_PRODUCTS_VIEWED: "Produktkatalog aufgerufen",
   ADMIN_REPORTS_VIEWED: "Berichte aufgerufen",
   ADMIN_REPORTS_EXPORTED: "Bericht als PDF exportiert",
@@ -492,6 +508,7 @@ export const adminFraudReasonLabels = (
 export const adminEntityTypeLabel = (entityType: string): string => {
   if (entityType === "ADMIN_IDENTITY") return "Mitarbeiter";
   if (entityType === "ADMIN_PORTAL") return "Admin-Bereich";
+  if (entityType === "OPERATIONS_CONTROL") return "Betriebssteuerung";
   if (entityType === "ORDER") return "Bestellung";
   if (entityType === "FRAUD_RISK") return "Risikoprüfung";
   return "Objekt";

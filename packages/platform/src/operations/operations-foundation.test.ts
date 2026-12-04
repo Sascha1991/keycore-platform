@@ -139,13 +139,17 @@ describe("operations controls", () => {
       }),
     ).resolves.toMatchObject({ status: "UPDATED" });
     for (const capability of operationsCapabilities.filter(
-      (value) => value !== "GLOBAL_COMMERCE_MUTATIONS",
+      (value) =>
+        !["GLOBAL_COMMERCE_MUTATIONS", "STOREFRONT_ACCESS"].includes(value),
     )) {
       await expect(service.evaluate(capability)).resolves.toEqual({
         reasonCode: "OPERATIONS_CONTROL_PAUSED",
         status: "DENIED",
       });
     }
+    await expect(service.evaluate("STOREFRONT_ACCESS")).resolves.toEqual({
+      status: "ALLOWED",
+    });
     await expect(
       service.evaluate("UNKNOWN_CAPABILITY" as never),
     ).resolves.toEqual({

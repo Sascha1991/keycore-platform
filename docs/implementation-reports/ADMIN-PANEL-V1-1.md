@@ -489,7 +489,57 @@ transaction. The reserved owner, current owner accounts and identities
 needed for other staff's permission history remain protected. Audit records
 are retained.
 
-## Deployment classification
+## Audit protocol
+
+The audit list keeps its bounded, signed pagination and allowlisted details.
+Audit date filters use the same Berlin calendar days as the displayed
+timestamps, including daylight-saving changes. Existing session checks are
+shown separately from successful and denied password logins. Existing event
+codes and stored evidence are unchanged.
+
+The operator approved this scoped Audit pass after local review on 2026-12-04.
+This does not change overall UAT or production approval status.
+
+## Settings and storefront maintenance
+
+Settings separates Betrieb, Shop, Benachrichtigungen, Sicherheit, Zahlungen
+and Integrationen. The overview lists the configured state and makes the
+effect of a global pause visible. Read-only roles do not receive operation
+forms. Authorized changes require exact Origin, CSRF, a deliberate action,
+the record version and an idempotency reference. Payment and provider secrets
+remain deployment-owned and are not exposed in any settings tab.
+
+The website switch at the bottom of Betrieb is independent of the global
+commerce pause. It starts online and can be changed only by a user with
+`OPERATIONS_CONTROL_MANAGE`. Changing it is recorded in the operations history
+and audit log. When paused, public WordPress pages, the customer account,
+checkout and dynamic API routes receive an HTTP `503` maintenance page with
+no-cache headers and `Retry-After`. The separately hosted Admin stays online
+and can restore the website. Scheduled backend work and the private staging
+catalog sync are not shut down. The storefront also fails closed if it cannot
+verify the current setting.
+
+Deployment of this feature requires migration `038_storefront_access` and a
+coordinated restart of the Admin, private storefront bridge and WordPress. An
+existing WordPress container is not opted in just by sharing the plugin source.
+Automated releases hold schema and Compose changes for manual review. Finish
+maintenance explicitly before rolling back `038`. A public launch must also
+verify that any reverse proxy or CDN does not bypass maintenance by serving
+cached pages. No production transport is enabled by this change.
+
+For an existing staging installation, use a verified backup and the existing
+Compose project and volumes. Apply `038` before starting the new Admin and
+bridge, then recreate WordPress with the new maintenance-control binding.
+Do not run a seed, account bootstrap or fresh WordPress install for this
+upgrade. Verify the default online shop, customer account and Admin before
+testing the maintenance switch with a coordinated staging review.
+
+The synthetic browser run exercised all six tabs at 1600 by 950 and 390 by
+844, paused the shop from the authenticated Admin, verified the maintenance
+response on Shop, Account, Checkout and REST, then resumed and verified both
+the live response in the test stack and both durable audit entries.
+
+## Initial V1.1 deployment (historical)
 
 Migration `037_admin_employee_numbers` reserves employee ID `1001` for the
 synthetic Staging Project Owner. Staff creation assigns an ID from a database
@@ -498,12 +548,12 @@ existing staff IDs and rejects a conflicting assignment of the reserved ID.
 Rolling back removes automatic allocation and preserves IDs issued to
 managed employees. A later reapplication resumes above those IDs.
 
-The current V1.1 branch is `MIGRATION_REQUIRED`. Category 06 adds reversible
+The original V1.1 rollout was `MIGRATION_REQUIRED`. Category 06 added reversible
 migration `036_promotion_campaigns`; existing volumes and all established
 Supplier, Product, Order and UAT data must be preserved. No volume reset is
-required. After a separately authorized merge, the supported hosted-staging
-procedure must apply migrations, run the idempotent synthetic seed, and rebuild
-the Admin, Storefront and WordPress services:
+required. The historical initial hosted-staging procedure applied migrations,
+ran the idempotent synthetic seed, and rebuilt the Admin, Storefront and
+WordPress services. Do not reuse the seed step for the `038` upgrade above:
 
 ```bash
 cd ~/keyrano/keycore-platform

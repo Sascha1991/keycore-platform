@@ -817,11 +817,11 @@ export class PostgresAdminStaffRepository implements AdminStaffRepository {
     };
     if (input.filters.from)
       predicates.push(
-        `timestamp_utc >= ${add(`${input.filters.from}T00:00:00.000Z`)}::timestamptz`,
+        `timestamp_utc >= (${add(input.filters.from)}::date::timestamp AT TIME ZONE 'Europe/Berlin')`,
       );
     if (input.filters.to)
       predicates.push(
-        `timestamp_utc < (${add(`${input.filters.to}T00:00:00.000Z`)}::timestamptz + interval '1 day')`,
+        `timestamp_utc < ((${add(input.filters.to)}::date + 1)::timestamp AT TIME ZONE 'Europe/Berlin')`,
       );
     if (input.filters.eventType)
       predicates.push(`event_type = ${add(input.filters.eventType)}`);

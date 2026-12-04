@@ -34,6 +34,43 @@ const syntheticValue = "SYNTHETIC_BROWSER_REVEAL_VALUE_NOT_FOR_SALE";
 const masterKeyMaterialBase64 = Buffer.alloc(32, 0x42).toString("base64");
 
 describe("staging storefront browser adapter", () => {
+  it("keeps maintenance status signed and stops customer routes immediately until resumed", async () => {
+    let open = true;
+    let unavailable = false;
+    const checkout = new CapturingCheckout();
+    const runtime = await harness(checkout, {
+      storefrontAvailable: async () => {
+        if (unavailable) throw new Error("synthetic database outage");
+        return open;
+      },
+    });
+    const statusPath = signed({ method: "GET", path: "/v1/storefront-status" });
+    expect(
+      await runtime.bridge.handle({ ...statusPath, signature: "invalid" }),
+    ).toMatchObject({ statusCode: 403 });
+    const status = () => runtime.bridge.handle(statusPath);
+    expect(json((await status()).body)).toEqual({ status: "ONLINE" });
+    open = false;
+    const offline = await status();
+    expect(json(offline.body)).toEqual({ status: "MAINTENANCE" });
+    expect(offline.headers["Cache-Control"]).toContain("no-store");
+    await expect(
+      runtime.bridge.handle(ownerSupport("GET", "/v1/account/orders")),
+    ).resolves.toMatchObject({ statusCode: 503 });
+    await expect(
+      runtime.bridge.handle(
+        signed({ method: "POST", path: "/v1/checkout", csrfVerified: true }),
+      ),
+    ).resolves.toMatchObject({ statusCode: 503 });
+    expect(checkout.commands).toHaveLength(0);
+    open = true;
+    await expect(
+      runtime.bridge.handle(ownerSupport("GET", "/v1/account/orders")),
+    ).resolves.toMatchObject({ statusCode: 200 });
+    unavailable = true;
+    expect(json((await status()).body)).toEqual({ status: "MAINTENANCE" });
+  });
+
   it("publishes only deterministic eligible, available, positive-price products", async () => {
     const runtime = await harness();
     const response = await runtime.bridge.handle(

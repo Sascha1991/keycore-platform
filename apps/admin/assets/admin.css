@@ -85,10 +85,31 @@ td:first-child { font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
 .empty-state p { margin-bottom: 0; }
 .table-subline { display: block; margin-top: .18rem; color: var(--muted); font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: .7rem; overflow-wrap: anywhere; }
 .page-note { color: var(--muted); font-size: .82rem; }
-.control-form { display: grid; grid-template-columns: minmax(170px, 1fr) auto; align-items: end; gap: .55rem; min-width: 300px; }
-.control-form label { display: grid; gap: .3rem; color: var(--muted); font-size: .75rem; }
-.control-form select { min-height: 38px; border: 1px solid var(--border-strong); border-radius: 5px; background: var(--muted-surface); color: var(--text); padding: .45rem; }
-.control-form button { min-height: 38px; padding: .45rem .7rem; }
+.control-form { display: grid; gap: .75rem; min-width: 0; margin-top: .65rem; }
+.control-form label { display: grid; gap: .4rem; color: var(--muted); font-size: .9rem; }
+.control-form select { width: 100%; min-width: 0; min-height: 42px; border: 1px solid var(--border-strong); border-radius: 5px; background: var(--muted-surface); color: var(--text); padding: .45rem; font-size: .95rem; }
+.control-form .control-confirm { display: flex; align-items: flex-start; gap: .5rem; }
+.control-confirm input { width: 1rem; height: 1rem; flex-shrink: 0; margin: .15rem 0 0; accent-color: var(--blue); }
+.control-form button { min-height: 42px; padding: .5rem .75rem; white-space: normal; }
+.settings-tabs { flex-wrap: wrap; }
+.settings-global { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 21rem); gap: 1rem 2rem; align-items: start; }
+.settings-global h2 { margin: 0 0 .6rem; font-size: 1.1rem; }
+.settings-global p { margin: .55rem 0; }
+.settings-control-meta, .settings-topic-details { margin: .75rem 0 0; }
+.settings-control-meta { display: flex; flex-wrap: wrap; gap: .75rem 1.75rem; }
+.settings-control-meta dt, .settings-topic-details dt { color: var(--muted); }
+.settings-control-meta dd, .settings-topic-details dd { margin: 0; overflow-wrap: anywhere; }
+.settings-control-action { min-width: 0; }
+.settings-control-action > summary { cursor: pointer; border: 1px solid var(--border-strong); border-radius: 6px; padding: .55rem .75rem; color: var(--blue-bright); font-weight: 700; }
+.settings-control-action > summary:hover, .settings-control-action[open] > summary { background: var(--raised); }
+.settings-table { min-width: 0; }
+.settings-table td { min-width: 0; overflow-wrap: anywhere; }
+.settings-table td[data-label="Aktion"] { width: 26%; }
+.settings-table .status { width: fit-content; }
+.settings-table .settings-blocked { color: #ffd470; }
+.settings-maintenance { border-left: 3px solid var(--orange); }
+.settings-topic-details dl { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .4rem 1rem; padding: .65rem 0; border-top: 1px solid var(--border); margin: 0; }
+.settings-topic-links { display: flex; flex-wrap: wrap; gap: .6rem; margin-top: .9rem; }
 .button-warning { border-color: #a6630b; background: #6b3d08; color: #fff3d2; }
 .message-list { display: grid; gap: .75rem; list-style: none; margin: 0; padding: 0; }
 .message-list li { border: 1px solid var(--border); border-left: 3px solid var(--blue); border-radius: 6px; background: var(--muted-surface); padding: .9rem; }
@@ -589,6 +610,9 @@ th {
   font-size: 0.875rem;
 }
 .filter-bar label { font-size: 0.875rem; }
+.audit-filter-actions { display: flex; flex-wrap: wrap; align-self: end; gap: .55rem; min-width: 0; }
+.audit-filter-actions > * { flex: 1 1 auto; justify-content: center; }
+.audit-filter-actions button { display: inline-flex; align-items: center; gap: .45rem; }
 .audit-table .order-reference { font-size: 0.875rem; }
 .audit-table td { min-width: 0; overflow-wrap: anywhere; }
 td:first-child {
@@ -650,13 +674,9 @@ td:first-child {
   .operations-table td:has(.control-form) {
     grid-column: 1 / -1;
   }
-  .control-form {
-    min-width: 0;
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .control-form select {
-    min-width: 0;
-  }
+  .settings-global { grid-template-columns: minmax(0, 1fr); }
+  .settings-table td[data-label="Funktion"] { grid-column: 1 / -1; }
+  .settings-table td[data-label="Aktion"] { width: auto; }
   .section-heading {
     flex-wrap: wrap;
     gap: .5rem;

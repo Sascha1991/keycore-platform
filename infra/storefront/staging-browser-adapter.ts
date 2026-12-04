@@ -62,6 +62,7 @@ export interface StagingStorefrontBridgeOptions {
   readonly checkout: StagingCheckoutPort;
   readonly guestOrderClaim: StagingGuestOrderClaimPort;
   readonly promotions?: Pick<PromotionRepository, "quote">;
+  readonly storefrontAvailable?: () => Promise<boolean>;
   readonly supportService?: SupportCaseService;
   readonly sendSupportConfirmation?: (
     recipient: CustomerId,
@@ -131,6 +132,12 @@ export class StagingStorefrontBridge {
     if (!authenticated)
       return respond(403, { code: "ACCESS_DENIED", status: "ERROR" });
 
+    if (request.method === "GET" && request.path === "/v1/storefront-status") {
+      return respond(200, {
+        status: (await this.storefrontAvailable()) ? "ONLINE" : "MAINTENANCE",
+      });
+    }
+
     if (request.method === "GET" && request.path === "/v1/catalog") {
       return respond(200, {
         products: publishableStagingCatalog().map((product) => ({
@@ -146,6 +153,13 @@ export class StagingStorefrontBridge {
         })),
         status: "OK",
       });
+    }
+
+    if (
+      this.options.storefrontAvailable &&
+      !(await this.storefrontAvailable())
+    ) {
+      return respond(503, { code: "STOREFRONT_MAINTENANCE", status: "ERROR" });
     }
 
     if (request.method === "POST" && request.path === "/v1/promotions/quote") {
@@ -488,6 +502,14 @@ export class StagingStorefrontBridge {
           revealed.byteOffset,
           revealed.byteLength,
         ).fill(0);
+    }
+  }
+
+  private async storefrontAvailable(): Promise<boolean> {
+    try {
+      return (await this.options.storefrontAvailable?.()) === true;
+    } catch {
+      return false;
     }
   }
 

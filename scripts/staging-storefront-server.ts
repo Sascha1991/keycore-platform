@@ -7,7 +7,11 @@ import {
 import { PostgresCustomerAccountReadRepository } from "../infra/postgres/customer-account-repositories.js";
 import { PostgresSupportCaseRepository } from "../infra/postgres/support-case-repositories.js";
 import { PostgresCustomerOrderIdentityRepository } from "../infra/postgres/customer-order-identity-repositories.js";
-import type { CustomerId } from "../packages/platform/src/contracts.js";
+import {
+  OperationsControlService,
+  type CustomerId,
+} from "../packages/platform/src/contracts.js";
+import { PostgresOperationsControlRepository } from "../infra/postgres/operations-control-repositories.js";
 import { PostgresPromotionRepository } from "../infra/postgres/promotion-repository.js";
 import { createPostgresStagingCheckout } from "../infra/storefront/staging-checkout.js";
 import { createPostgresStagingGuestOrderClaim } from "../infra/storefront/staging-guest-claim.js";
@@ -72,6 +76,9 @@ for (const signal of ["SIGINT", "SIGTERM"] as const) {
 
 async function dependencies() {
   const database = new PostgresTransactionBoundary(databasePool);
+  const controls = new OperationsControlService(
+    new PostgresOperationsControlRepository(database),
+  );
   const customers = new PostgresCustomerOrderIdentityRepository(database);
   const mailpit = new MailpitStagingTransport(
     required("KEYCORE_STAGING_MAILPIT_URL"),
@@ -86,6 +93,8 @@ async function dependencies() {
     }),
     guestOrderClaim: createPostgresStagingGuestOrderClaim(database),
     promotions: new PostgresPromotionRepository(database),
+    storefrontAvailable: async () =>
+      (await controls.evaluate("STOREFRONT_ACCESS")).status === "ALLOWED",
     supportRepository: new PostgresSupportCaseRepository(database),
     sendSupportConfirmation: async (customerId: CustomerId, caseId: string) => {
       const customer = await customers.findCustomerById(customerId);
