@@ -43,6 +43,8 @@ final class Plugin
         add_filter('render_block_woocommerce/order-confirmation-status', [self::class, 'terminal_order_confirmation_block']);
         add_action('woocommerce_blocks_loaded', [Checkout_Registration_Loader::class, 'blocks_loaded']);
         add_action('wp_enqueue_scripts', [self::class, 'assets']);
+        add_filter('render_block_core/template-part', [Storefront::class, 'header'], 10, 2);
+        add_filter('render_block_core/query-title', [Storefront::class, 'catalog_heading'], 10, 2);
         add_action('woocommerce_single_product_summary', [self::class, 'product_facts'], 25);
         add_action('woocommerce_before_checkout_form', [self::class, 'checkout_notice'], 5);
         register_activation_hook(KEYRANO_PLUGIN_FILE, [self::class, 'activate']);
@@ -61,6 +63,13 @@ final class Plugin
             plugins_url('assets/keyrano.css', KEYRANO_PLUGIN_FILE),
             [],
             self::style_version()
+        );
+        wp_enqueue_script(
+            'keyrano-product-menu',
+            plugins_url('assets/keyrano-product-menu.js', KEYRANO_PLUGIN_FILE),
+            [],
+            KEYCORE_PLATFORM_VERSION,
+            true
         );
     }
 

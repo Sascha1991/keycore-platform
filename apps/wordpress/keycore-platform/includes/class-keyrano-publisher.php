@@ -6,17 +6,19 @@ namespace KeyRaNo\Storefront;
 
 final class Publisher
 {
+    private const CATALOG_SYNC_TRANSIENT = 'keyrano_catalog_synced_v2';
+
     public function __construct(private Bridge $bridge)
     {
     }
 
     public function maybe_sync(): void
     {
-        if ('staging' !== wp_get_environment_type() || false !== get_transient('keyrano_catalog_synced')) {
+        if ('staging' !== wp_get_environment_type() || false !== get_transient(self::CATALOG_SYNC_TRANSIENT)) {
             return;
         }
         if ($this->sync()) {
-            set_transient('keyrano_catalog_synced', '1', HOUR_IN_SECONDS);
+            set_transient(self::CATALOG_SYNC_TRANSIENT, '1', HOUR_IN_SECONDS);
         }
     }
 
@@ -55,6 +57,18 @@ final class Publisher
             $product->update_meta_data('_keyrano_platform', sanitize_text_field((string) $source['platform']));
             $product->update_meta_data('_keyrano_region', sanitize_text_field((string) $source['region']));
             $product->update_meta_data('_keyrano_activation', sanitize_text_field((string) $source['activation']));
+            if ('games' === ($source['categorySlug'] ?? null)) {
+                $default = (int) get_option('default_product_cat');
+                if ([] === array_diff($product->get_category_ids(), [$default])) {
+                    $term = term_exists('games', 'product_cat');
+                    if (null === $term) {
+                        $term = wp_insert_term(__('Spiele', 'keycore-platform'), 'product_cat', ['slug' => 'games']);
+                    }
+                    if (is_array($term) && isset($term['term_id'])) {
+                        $product->set_category_ids([(int) $term['term_id']]);
+                    }
+                }
+            }
             $product->save();
         }
         $managed = wc_get_products([

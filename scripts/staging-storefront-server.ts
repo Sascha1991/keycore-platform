@@ -13,7 +13,9 @@ import {
 } from "../packages/platform/src/contracts.js";
 import { PostgresOperationsControlRepository } from "../infra/postgres/operations-control-repositories.js";
 import { PostgresPromotionRepository } from "../infra/postgres/promotion-repository.js";
+import { PostgresAuditEventRepository } from "../infra/postgres/repositories.js";
 import { createPostgresStagingCheckout } from "../infra/storefront/staging-checkout.js";
+import { PostgresStagingPurchaseDocuments } from "../infra/storefront/staging-purchase-documents.js";
 import { createPostgresStagingGuestOrderClaim } from "../infra/storefront/staging-guest-claim.js";
 import { MailpitStagingTransport } from "../infra/storefront/staging-mailpit.js";
 import {
@@ -92,6 +94,12 @@ async function dependencies() {
       guestClaimDelivery: mailpit,
     }),
     guestOrderClaim: createPostgresStagingGuestOrderClaim(database),
+    invoiceAudit: new PostgresAuditEventRepository(database),
+    purchaseDocuments: new PostgresStagingPurchaseDocuments(
+      database,
+      required("KEYCORE_FULFILLMENT_MASTER_KEY"),
+      required("KEYCORE_FULFILLMENT_MASTER_KEY_ID"),
+    ),
     promotions: new PostgresPromotionRepository(database),
     storefrontAvailable: async () =>
       (await controls.evaluate("STOREFRONT_ACCESS")).status === "ALLOWED",

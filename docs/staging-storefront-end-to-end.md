@@ -50,6 +50,9 @@ leaves the paid order unowned and revokes the undelivered challenge.
    CSRF token, `SENSITIVE_OPERATION` and the fixed confirmation value.
 6. Refresh the customer purchase. Confirm the ready/completed state and inspect
    the status-only Mailpit notification without recording sensitive material.
+7. Download the synthetic, non-legal PDF and reveal the synthetic key without
+   capturing its value. Use customer B to verify the new purchase and its
+   documents are not available to a different customer.
 
 The action performs no supplier network request. It serializes concurrent
 attempts, uses the existing order transitions, stores one AES-256-GCM encrypted

@@ -24,6 +24,7 @@ require_once KEYRANO_PLUGIN_DIR . '/includes/class-keyrano-maintenance.php';
 require_once KEYRANO_PLUGIN_DIR . '/includes/class-keyrano-invoice-document.php';
 require_once KEYRANO_PLUGIN_DIR . '/includes/class-keyrano-publisher.php';
 require_once KEYRANO_PLUGIN_DIR . '/includes/class-keyrano-account.php';
+require_once KEYRANO_PLUGIN_DIR . '/includes/class-keyrano-storefront.php';
 require_once KEYRANO_PLUGIN_DIR . '/includes/class-keyrano-plugin.php';
 
 KeyRaNo\Storefront\Plugin::register();

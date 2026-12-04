@@ -9,11 +9,15 @@ the revealed value in evidence.
 2. Open the configured origin (`http://localhost:18080` locally).
    Local HTTP requires the explicit ignored-environment setting
    `KEYRANO_STAGING_FORCE_SSL_ADMIN=false`; hosted HTTPS keeps it `true`.
-3. Confirm the KeyRaNo header and claim “Dein Key. Direkt. Ohne Warten.”
+3. Confirm the KeyRaNo logo and the catalog, account and cart links. Verify
+   Impressum, Kontakt, AGB, Datenschutz and Widerrufsbelehrung in the footer,
+   not in the header. Check desktop and narrow mobile widths.
 4. Confirm six synthetic products are visible; blocked, review and unavailable
    fixtures are not purchasable. Standard customer text must be German, prices
    must use EUR/German formatting, and no sample page or duplicate theme header
-   may be visible.
+   may be visible. Check native product search, a search with no results and
+   price sorting. The plugin uses the configured WordPress logo if available
+   and ships the existing KeyRaNo logo as a fallback.
 5. Open a product and verify price, platform, region and activation facts.
 6. Add it to the cart and open checkout. Confirm the staging/no-live-payment
    notice. Do not submit a live payment.
@@ -29,6 +33,12 @@ the revealed value in evidence.
     confirm denial.
 14. Record only redacted page/status evidence and the human result. Human PASS
     and SECURITY-READINESS remain separate approvals.
+
+For changes to the storefront shell, repeat the registered, guest, failed and
+cancelled checkouts in [Staging Storefront End-to-End Journeys](../staging-storefront-end-to-end.md).
+Check secure key access again on a **newly created** purchase after confirmed
+test fulfillment. The pre-seeded key and invoice fixtures do not cover the
+delivery of new orders.
 
 ## Execution Record
 

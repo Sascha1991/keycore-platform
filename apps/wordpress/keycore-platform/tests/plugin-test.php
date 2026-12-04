@@ -47,6 +47,39 @@ function esc_html__(string $value, string $domain): string { return $value; }
 function esc_attr__(string $value, string $domain): string { return $value; }
 function esc_html(string $value): string { return htmlspecialchars($value, ENT_QUOTES); }
 function esc_attr(string $value): string { return htmlspecialchars($value, ENT_QUOTES); }
+function esc_html_e(string $value, string $domain): void { echo esc_html($value); }
+function esc_attr_e(string $value, string $domain): void { echo esc_attr($value); }
+function is_admin(): bool { return $GLOBALS['keyrano_layout_admin'] ?? false; }
+function is_shop(): bool { return $GLOBALS['keyrano_layout_shop'] ?? false; }
+function is_search(): bool { return isset($GLOBALS['keyrano_layout_query']); }
+function is_product_taxonomy(): bool { return isset($GLOBALS['keyrano_layout_term']); }
+function is_account_page(): bool { return false; }
+function is_cart(): bool { return false; }
+function is_front_page(): bool { return $GLOBALS['keyrano_layout_shop'] ?? false; }
+function is_paged(): bool { return false; }
+function is_tax(string $taxonomy, int $id): bool { return false; }
+function get_terms(array $args): array {
+    assert_true($args['hide_empty'] && 'product_cat' === $args['taxonomy'], 'Navigation lists empty or unrelated terms');
+    return [(object) ['term_id' => 6, 'name' => 'Spiele']];
+}
+function get_term_link(object $term): string { return '/product-category/games/'; }
+function term_exists(string $slug, string $taxonomy): array { return ['term_id' => '6']; }
+function get_search_query(bool $escaped = true): string { return $GLOBALS['keyrano_layout_query']; }
+function single_term_title(string $prefix, bool $display): string { return $GLOBALS['keyrano_layout_term']; }
+function get_option(string $name): mixed
+{
+    return [
+        'page_on_front' => 5,
+        'show_on_front' => $GLOBALS['keyrano_layout_front'] ?? 'page',
+        'site_logo' => $GLOBALS['keyrano_layout_logo'] ?? 0,
+    ][$name] ?? false;
+}
+function get_theme_mod(string $name): int { return 0; }
+function wp_get_attachment_image(int $id, string $size, bool $icon, array $attributes): string
+{
+    return '<img src="/configured-logo.webp" class="' . esc_attr($attributes['class']) . '" alt="' . esc_attr($attributes['alt']) . '">';
+}
+function wc_get_page_id(string $page): int { return 5; }
 function wc_get_page_permalink(string $page): string { return '/' . $page . '/'; }
 function wc_get_cart_url(): string { return '/cart/'; }
 function wc_get_account_endpoint_url(string $endpoint): string { return '/my-account/' . ('' === $endpoint || 'dashboard' === $endpoint ? '' : $endpoint . '/'); }
@@ -64,7 +97,14 @@ function is_user_logged_in(): bool { return $GLOBALS['keyrano_logged_in']; }
 function get_current_user_id(): int { return $GLOBALS['keyrano_current_user_id']; }
 function get_user_meta(int $user_id, string $key, bool $single = true): string { return '10000000-0000-4000-8000-000000000001'; }
 function wc_get_order(int $order_id): mixed { return $GLOBALS['keyrano_order']; }
-function get_query_var(string $name): int { return 'order-received' === $name ? (int) ($GLOBALS['keyrano_order']?->get_id() ?? 0) : 0; }
+function get_query_var(string $name): int|string
+{
+    return match ($name) {
+        'order-received' => (int) ($GLOBALS['keyrano_order']?->get_id() ?? 0),
+        'post_type' => $GLOBALS['keyrano_layout_post_type'] ?? '',
+        default => 0,
+    };
+}
 function wc_add_notice(string $message, string $type): void { $GLOBALS['keyrano_notices'][] = [$message, $type]; }
 function wc_format_decimal(string $value, int $decimals): string { return number_format((float) str_replace(',', '.', $value), $decimals, '.', ''); }
 function WC(): object { return (object) ['cart' => $GLOBALS['keyrano_cart']]; }
@@ -218,6 +258,8 @@ class WC_Product
     public function update_meta_data(string $key, string $value): void { $this->meta[$key] = $value; }
     public function get_meta(string $key, bool $single = true): string { return (string) ($this->meta[$key] ?? ''); }
     public function get_price(): string { return (string) ($this->data['price'] ?? ''); }
+    public function get_category_ids(): array { return $this->data['categories'] ?? []; }
+    public function set_category_ids(array $ids): void { $this->data['categories'] = $ids; }
     public function save(): int {
         if (0 === $this->id) { $this->id = count($GLOBALS['keyrano_products']) + 1; }
         $GLOBALS['keyrano_products'][$this->id] = $this;
@@ -270,6 +312,7 @@ function fixture(string $reference): array
 {
     return [
         'activation' => 'Steam',
+        'categorySlug' => 'games',
         'currency' => 'EUR',
         'description' => 'Safe staging description',
         'platform' => 'PC',
@@ -285,6 +328,43 @@ function assert_true(bool $condition, string $message): void
 {
     if (! $condition) { fwrite(STDERR, $message . PHP_EOL); exit(1); }
 }
+
+$header_filter = $GLOBALS['keyrano_test_filter_callbacks']['render_block_core/template-part']['callback'];
+$title_filter = $GLOBALS['keyrano_test_filter_callbacks']['render_block_core/query-title']['callback'];
+$header_block = ['attrs' => ['tagName' => 'header', 'slug' => 'header']];
+$title_block = ['attrs' => ['type' => 'archive']];
+assert_true('Footer' === $header_filter('Footer', ['attrs' => ['tagName' => 'footer']]), 'Storefront replaced the existing footer');
+$GLOBALS['keyrano_layout_admin'] = true;
+assert_true('Editor' === $header_filter('Editor', $header_block), 'Storefront replaced the editor header');
+unset($GLOBALS['keyrano_layout_admin']);
+$header_html = $header_filter('Kontakt AGB Impressum', $header_block);
+assert_true(str_contains($header_html, 'keyrano-logo.png'), 'Storefront fallback logo is missing');
+assert_true(str_contains($header_html, 'keyrano-product-menu') && substr_count($header_html, '/product-category/games/') === 2, 'Storefront product menu and bar do not use catalog category links');
+assert_true(str_contains($header_html, 'name="post_type" value="product"'), 'Native product search is missing from the header');
+assert_true(str_contains($header_html, 'href="/cart/"') && str_contains($header_html, 'href="/myaccount/"'), 'Storefront customer links do not use WooCommerce');
+assert_true(str_contains($header_html, 'href="https://staging.keyrano.de/#keyrano-katalog"'), 'Storefront catalog does not point to the configured front page');
+assert_true(! preg_match('/Kontakt|AGB|Impressum/', $header_html), 'Footer links leaked into the header');
+$GLOBALS['keyrano_layout_front'] = 'posts';
+assert_true(str_contains($header_filter('', $header_block), 'href="/shop/#keyrano-katalog"'), 'Storefront catalog does not point to the separate shop page');
+unset($GLOBALS['keyrano_layout_front']);
+$GLOBALS['keyrano_layout_logo'] = 42;
+assert_true(str_contains($header_filter('', $header_block), 'configured-logo.webp'), 'Storefront ignored the configured WordPress logo');
+unset($GLOBALS['keyrano_layout_logo']);
+assert_true('Blog' === $title_filter('Blog', $title_block), 'Shop search was injected on an unrelated page');
+$GLOBALS['keyrano_layout_shop'] = true;
+$catalog = $title_filter('', $title_block);
+assert_true(str_contains($catalog, '<h1>Games &amp; digitale Keys</h1>') && str_contains($catalog, 'keyrano-hero.webp'), 'Catalog heading or brand art is missing');
+assert_true('Heading' === $title_filter('Heading', ['attrs' => ['level' => 2]]), 'Storefront replaced a secondary heading');
+unset($GLOBALS['keyrano_layout_shop']);
+$GLOBALS['keyrano_layout_term'] = 'Spiele & Software';
+assert_true(str_contains($title_filter('', $title_block), '<h1>Spiele &amp; Software</h1>'), 'Catalog did not preserve the product category heading');
+unset($GLOBALS['keyrano_layout_term']);
+$GLOBALS['keyrano_layout_query'] = 'Spiele " & Software';
+$GLOBALS['keyrano_layout_post_type'] = 'post';
+assert_true('Blogsuche' === $title_filter('Blogsuche', $title_block), 'Catalog replaced ordinary blog search');
+$GLOBALS['keyrano_layout_post_type'] = 'product';
+assert_true(str_contains($header_filter('', $header_block), 'value="Spiele &quot; &amp; Software"'), 'Product search term is not safely escaped');
+unset($GLOBALS['keyrano_layout_query'], $GLOBALS['keyrano_layout_post_type']);
 
 /** @param array<string, mixed> $fixture */
 function render_order_detail(array $fixture): string
@@ -604,6 +684,8 @@ $publisher = new Publisher($bridge);
 assert_true($publisher->sync(), 'Initial publisher sync failed');
 assert_true(2 === count($GLOBALS['keyrano_products']), 'Create did not publish exactly two products');
 $first = wc_get_product(wc_get_product_id_by_sku('keyrano-safe-one'));
+assert_true([6] === $first?->get_category_ids(), 'Published game does not appear in its catalog category');
+$first?->set_category_ids([7]);
 assert_true(
     'Safe staging description' === ($first?->state()['data']['description'] ?? null),
     'Initial owned description field was not published'
@@ -612,6 +694,7 @@ $bridge->products[0]['description'] = 'Updated staging description';
 assert_true($publisher->sync(), 'Repeated publisher sync failed');
 assert_true(2 === count($GLOBALS['keyrano_products']), 'Repeated sync created duplicates');
 $first = wc_get_product(wc_get_product_id_by_sku('keyrano-safe-one'));
+assert_true([7] === $first?->get_category_ids(), 'Publisher replaced a manually assigned category');
 assert_true(
     'Updated staging description' === ($first?->state()['data']['description'] ?? null),
     'Owned description field was not updated'

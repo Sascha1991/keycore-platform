@@ -75,6 +75,11 @@ export interface StagingStorefrontBridgeOptions {
     string,
     { customerId: CustomerId; orderLineId: string }
   >;
+  readonly revealPurchasedKey?: (input: {
+    customerId: CustomerId;
+    orderId: OrderId;
+    correlationId: CorrelationId;
+  }) => Promise<Uint8Array | null>;
   readonly now?: (() => Date) | undefined;
   readonly maxClockSkewMs?: number | undefined;
   readonly revealLimit?: number | undefined;
@@ -142,6 +147,7 @@ export class StagingStorefrontBridge {
       return respond(200, {
         products: publishableStagingCatalog().map((product) => ({
           activation: product.activation,
+          categorySlug: "games",
           currency: product.currency,
           description: product.description,
           platform: product.platform,
@@ -469,6 +475,9 @@ export class StagingStorefrontBridge {
     if (!request.csrfVerified) {
       return respond(403, { code: "ACCESS_DENIED", status: "ERROR" });
     }
+    if (request.body !== "") {
+      return respond(400, { code: "BAD_REQUEST", status: "ERROR" });
+    }
     if (!detail.order.fulfillment?.keyAccessAvailable) {
       return respond(409, { code: "KEY_NOT_AVAILABLE", status: "ERROR" });
     }
@@ -476,20 +485,31 @@ export class StagingStorefrontBridge {
       return respond(429, { code: "RATE_LIMITED", status: "ERROR" });
     }
     const binding = this.options.orderLines.get(requestedOrderId);
-    if (!binding || binding.customerId !== principal.customerId) {
+    if (binding && binding.customerId !== principal.customerId) {
       return respond(404, unavailable());
     }
 
     let revealed: Uint8Array | null = null;
     try {
-      revealed = await this.options.vaultService.retrieveForAuthorizedReveal({
-        actor: { id: principal.customerId, type: "CUSTOMER" },
-        correlationId: requestCorrelationId,
-        customerId: principal.customerId,
-        orderLineId: orderLineId(binding.orderLineId),
-        reasonCode: "CUSTOMER_EXPLICIT_BROWSER_REVEAL",
-      });
-      const value = Buffer.from(revealed).toString("utf8");
+      revealed = binding
+        ? await this.options.vaultService.retrieveForAuthorizedReveal({
+            actor: { id: principal.customerId, type: "CUSTOMER" },
+            correlationId: requestCorrelationId,
+            customerId: principal.customerId,
+            orderLineId: orderLineId(binding.orderLineId),
+            reasonCode: "CUSTOMER_EXPLICIT_BROWSER_REVEAL",
+          })
+        : ((await this.options.revealPurchasedKey?.({
+            correlationId: requestCorrelationId,
+            customerId: principal.customerId,
+            orderId: orderId(requestedOrderId),
+          })) ?? null);
+      if (!revealed) return respond(404, unavailable());
+      const value = Buffer.from(
+        revealed.buffer,
+        revealed.byteOffset,
+        revealed.byteLength,
+      ).toString("utf8");
       if (!value.startsWith("SYNTHETIC_"))
         throw new Error("Non-synthetic reveal blocked");
       return respond(200, { status: "REVEALED", value });

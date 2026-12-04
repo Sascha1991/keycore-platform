@@ -37,6 +37,7 @@ import {
   type StagingStorefrontRequest,
 } from "./staging-browser-adapter.js";
 import { SyntheticStagingInvoiceDocumentProvider } from "./staging-invoice-document.js";
+import type { PostgresStagingPurchaseDocuments } from "./staging-purchase-documents.js";
 import type {
   StagingCheckoutPort,
   StagingCheckoutResult,
@@ -83,6 +84,11 @@ export interface StagingStorefrontRuntimeDependencies {
   readonly checkout?: StagingCheckoutPort;
   readonly guestOrderClaim?: StagingGuestOrderClaimPort;
   readonly invoiceDocumentProvider?: CustomerInvoiceDocumentProvider;
+  readonly purchaseDocuments?: Pick<
+    PostgresStagingPurchaseDocuments,
+    "findInvoice" | "getDocument" | "reveal"
+  >;
+  readonly invoiceAudit?: AuditEventPort;
   readonly supportRepository?: SupportCaseRepository;
   readonly sendSupportConfirmation?: NonNullable<
     StagingStorefrontBridgeOptions["sendSupportConfirmation"]
@@ -119,27 +125,33 @@ export const createStagingStorefrontRuntime = async (
   fixtures.addOrder(fulfilledOrder(stagingCustomerAId));
   fixtures.addOrder(pendingOrder(stagingCustomerAId));
   fixtures.addOrder(otherCustomerOrder(stagingCustomerBId));
+  const purchaseDocuments = dependencies.purchaseDocuments;
   const repository = dependencies.accountRepository
     ? new CompositeStagingAccountRepository(
         dependencies.accountRepository,
         fixtures,
+        purchaseDocuments,
       )
     : fixtures;
 
   const audit = new MemoryAudit();
+  const fixtureInvoice = new SyntheticStagingInvoiceDocumentProvider({
+    currency: "EUR",
+    customerId: stagingCustomerAId,
+    invoiceReference: "KR-SYNTHETIC-0001",
+    issuedAt: fixtureNow.toISOString(),
+    orderId: stagingFulfilledOrderId,
+    productTitle: "Neonpfad: Berlin",
+    totalMinor: "1299",
+  });
   const invoiceAccessService = new CustomerInvoiceAccessService({
-    audit,
-    documentProvider:
-      dependencies.invoiceDocumentProvider ??
-      new SyntheticStagingInvoiceDocumentProvider({
-        currency: "EUR",
-        customerId: stagingCustomerAId,
-        invoiceReference: "KR-SYNTHETIC-0001",
-        issuedAt: fixtureNow.toISOString(),
-        orderId: stagingFulfilledOrderId,
-        productTitle: "Neonpfad: Berlin",
-        totalMinor: "1299",
-      }),
+    audit: dependencies.invoiceAudit ?? audit,
+    documentProvider: dependencies.invoiceDocumentProvider ?? {
+      getDocument: (input) =>
+        input.orderId === stagingFulfilledOrderId || !purchaseDocuments
+          ? fixtureInvoice.getDocument(input)
+          : purchaseDocuments.getDocument(input),
+    },
     environment: "STAGING",
     ...(config.now ? { now: config.now } : {}),
     repository,
@@ -204,6 +216,12 @@ export const createStagingStorefrontRuntime = async (
         ],
       ]),
       sharedSecret: config.sharedSecret,
+      ...(purchaseDocuments
+        ? {
+            revealPurchasedKey:
+              purchaseDocuments.reveal.bind(purchaseDocuments),
+          }
+        : {}),
       ...(dependencies.storefrontAvailable
         ? { storefrontAvailable: dependencies.storefrontAvailable }
         : {}),
@@ -355,6 +373,10 @@ class CompositeStagingAccountRepository implements CustomerAccountReadRepository
   public constructor(
     private readonly durable: CustomerAccountReadRepository,
     private readonly fixtures: CustomerAccountReadRepository,
+    private readonly purchaseDocuments?: Pick<
+      PostgresStagingPurchaseDocuments,
+      "findInvoice"
+    >,
   ) {}
 
   public async findAccountSummary(
@@ -407,10 +429,20 @@ class CompositeStagingAccountRepository implements CustomerAccountReadRepository
     readonly customerId: CustomerId;
     readonly orderId: ReturnType<typeof orderId>;
   }): Promise<CustomerAccountOrderProjection | null> {
-    return (
-      (await this.durable.findOwnedOrderDetail(input)) ??
-      this.fixtures.findOwnedOrderDetail(input)
-    );
+    const order = await this.durable.findOwnedOrderDetail(input);
+    if (!order) return this.fixtures.findOwnedOrderDetail(input);
+    const invoice = await this.purchaseDocuments?.findInvoice(input);
+    return invoice
+      ? {
+          ...order,
+          invoice: {
+            downloadAvailable: true,
+            invoiceReference: invoice.invoiceReference,
+            issuedAt: new Date(invoice.issuedAt),
+            status: "AVAILABLE",
+          },
+        }
+      : order;
   }
 }
 

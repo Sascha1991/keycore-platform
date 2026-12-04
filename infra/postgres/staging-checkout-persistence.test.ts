@@ -22,6 +22,7 @@ import { seedSyntheticStagingCheckoutData } from "./staging-checkout-seed.js";
 import { stagingGuestOrderId } from "./staging-checkout-seed.js";
 import { createPostgresStagingGuestOrderClaim } from "../storefront/staging-guest-claim.js";
 import { PostgresStagingDelayedFulfillment } from "../storefront/staging-delayed-fulfillment.js";
+import { PostgresStagingPurchaseDocuments } from "../storefront/staging-purchase-documents.js";
 import type { StagingReadinessNotificationPort } from "../storefront/staging-mailpit.js";
 import { PostgresTestDatabase } from "./test-database.js";
 
@@ -426,13 +427,21 @@ describe.skipIf(!connectionString)(
           checkoutCommand(customerA, "7", "SUCCESS"),
         );
         const notifications = new CapturingReadinessNotifications();
+        const material = Buffer.alloc(32, 9).toString("base64");
+        const version = "staging-test-fulfillment-v1";
+        const synthetic = "SYNTHETIC_DELAYED_UAT_VALUE";
+        const documents = new PostgresStagingPurchaseDocuments(
+          database,
+          material,
+          version,
+        );
         const fulfillment = new PostgresStagingDelayedFulfillment({
           database,
-          masterKeyMaterialBase64: Buffer.alloc(32, 9).toString("base64"),
-          masterKeyVersion: "staging-test-fulfillment-v1",
+          masterKeyMaterialBase64: material,
+          masterKeyVersion: version,
           notification: notifications,
           now: () => now,
-          syntheticKey: "SYNTHETIC_DELAYED_UAT_VALUE",
+          syntheticKey: synthetic,
         });
         const input = {
           correlationId: correlationId("staging-delayed-fulfillment"),
@@ -445,6 +454,14 @@ describe.skipIf(!connectionString)(
             roles: ["OPERATIONS" as const],
           },
         };
+        const owner = {
+          customerId: customerA,
+          orderId: input.orderId,
+          correlationId: input.correlationId,
+        };
+        const stranger = { ...owner, customerId: customerB };
+        await expect(documents.findInvoice(owner)).resolves.toBeNull();
+        await expect(documents.reveal(owner)).resolves.toBeNull();
         const results = await Promise.all([
           fulfillment.complete(input),
           fulfillment.complete(input),
@@ -476,6 +493,31 @@ describe.skipIf(!connectionString)(
           secret_count: "1",
           status: "COMPLETED",
         });
+        await expect(documents.findInvoice(stranger)).resolves.toBeNull();
+        await expect(documents.reveal(stranger)).resolves.toBeNull();
+        const invoice = await documents.findInvoice(owner);
+        expect(invoice).toMatchObject({
+          currency: "EUR",
+          productTitle: "Neonpfad: Berlin",
+          totalMinor: "1299",
+        });
+        if (!invoice) throw new Error("Missing synthetic invoice");
+        await expect(
+          documents.getDocument({ ...invoice, totalMinor: "1" }),
+        ).resolves.toEqual({ status: "NOT_AVAILABLE" });
+        const pdf = await documents.getDocument(invoice);
+        expect(
+          pdf.status === "AVAILABLE" &&
+            Buffer.from(pdf.bytes).subarray(0, 5).toString() === "%PDF-",
+        ).toBe(true);
+        const key = await documents.reveal(owner);
+        try {
+          expect(
+            key !== null && Buffer.from(key).equals(Buffer.from(synthetic)),
+          ).toBe(true);
+        } finally {
+          key?.fill(0);
+        }
       });
     }, 30_000);
 

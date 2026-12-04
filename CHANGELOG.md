@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- Refreshed the KeyRaNo storefront header and responsive catalog with the
+  original logo, native product search and visible sorting. Contact and legal
+  links stay in the footer; existing WooCommerce checkout and account flows
+  are preserved.
+
+- Added catalog-backed product navigation and a branded storefront banner.
+  Staging customers can now request the encrypted synthetic key and the
+  non-legal PDF receipt for their own newly fulfilled test purchases. Hosted
+  staging needs a reviewed Compose rollout; there is no database migration.
+
 - Added an opt-in hosted staging release timer for successful GitHub main
   checks, with staging-only validation, HTTP smoke checks, app rollback and
   no automatic migration, reseed or production route.
