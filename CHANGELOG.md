@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Added a read-only Kinguin Sandbox view under the Staging Admin product
+  catalog with category and Germany eligibility filters. The sandbox snapshot
+  stays in a separate database and is not published to the shop.
+
 - Added a sandbox-only Kinguin ESA v2 catalog importer for a dedicated local
   PostgreSQL database. The import records mapped category slugs, text-key stock
   and Germany eligibility without publishing or enabling purchases.

@@ -32,6 +32,10 @@ import { PostgresPromotionRepository } from "../infra/postgres/promotion-reposit
 import { PostgresOperationsControlRepository } from "../infra/postgres/operations-control-repositories.js";
 import { PostgresSupportCaseRepository } from "../infra/postgres/support-case-repositories.js";
 import { PostgresAuditEventRepository } from "../infra/postgres/repositories.js";
+import {
+  openStagingKinguinReviewPool,
+  PostgresStagingKinguinReview,
+} from "../infra/postgres/staging-kinguin-review.js";
 import { inspectStagingMigrationStatus } from "../infra/postgres/staging-preflight.js";
 import { PostgresStagingDelayedFulfillment } from "../infra/storefront/staging-delayed-fulfillment.js";
 import { MailpitStagingTransport } from "../infra/storefront/staging-mailpit.js";
@@ -75,6 +79,12 @@ const preflight = new StagingPreflightService().verify(
   await inspectStagingMigrationStatus(
     preflightEnvironment.KEYCORE_DATABASE_URL,
   ),
+);
+const kinguinReviewPool = openStagingKinguinReviewPool(
+  preflightEnvironment.KEYCORE_DATABASE_URL,
+);
+const kinguinReview = new PostgresStagingKinguinReview(
+  new PostgresTransactionBoundary(kinguinReviewPool),
 );
 const mailpit = new MailpitStagingTransport(
   required("KEYCORE_STAGING_MAILPIT_URL"),
@@ -156,6 +166,7 @@ const controller = new AdminHttpController(
     process.env.KEYRANO_STAGING_FRAUD_DECISIONS_ENABLED === "true"
     ? new PostgresStagingFraudDecisions(database)
     : undefined,
+  kinguinReview,
 );
 const css = await readFile(
   new URL("../apps/admin/assets/admin.css", import.meta.url),
@@ -180,7 +191,12 @@ const server = createServer((request, response) => {
 
 for (const signal of ["SIGINT", "SIGTERM"] as const) {
   process.once(signal, () =>
-    server.close(() => void pool.end().finally(() => process.exit(0))),
+    server.close(
+      () =>
+        void Promise.all([pool.end(), kinguinReviewPool.end()]).finally(() =>
+          process.exit(0),
+        ),
+    ),
   );
 }
 

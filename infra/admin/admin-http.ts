@@ -106,6 +106,18 @@ import {
   type ReportView,
 } from "./admin-report-model.js";
 import { renderAdminReportPdf } from "./admin-report-pdf.js";
+import {
+  kinguinReviewCategoryLabel,
+  kinguinReviewDecisionLabel,
+  kinguinReviewDecisions,
+  kinguinReviewPageSize,
+  kinguinReviewSource,
+  kinguinReviewUnclassified,
+  parseKinguinReviewQuery,
+  type KinguinReviewPage,
+  type KinguinReviewPort,
+  type KinguinReviewQuery,
+} from "./staging-kinguin-review.js";
 
 export interface AdminHttpRequest {
   readonly method: string;
@@ -142,6 +154,7 @@ export class AdminHttpController {
     private readonly supplierManagement?: AdminSupplierService,
     private readonly promotionManagement?: AdminPromotionService,
     private readonly fraudDecisions?: StagingFraudDecisionPort,
+    private readonly kinguinReview?: KinguinReviewPort,
   ) {}
 
   public async handle(request: AdminHttpRequest): Promise<AdminHttpResponse> {
@@ -836,6 +849,24 @@ export class AdminHttpController {
     request: AdminHttpRequest,
   ): Promise<AdminHttpResponse> {
     const operations = this.requireOperations();
+    rejectDuplicateParameters(request.query, ["source"]);
+    if (request.query.get("source") === kinguinReviewSource) {
+      if (!this.kinguinReview)
+        throw new AdminAccessError("ADMIN_RESOURCE_UNAVAILABLE");
+      if (
+        !hasAdminCapability(principal, "ADMIN_ACCESS") ||
+        !hasAdminCapability(principal, "CATALOG_VIEW")
+      )
+        throw new AdminAccessError("ADMIN_ACCESS_DENIED");
+      const filters = parseKinguinReviewQuery(request.query);
+      const page = await this.kinguinReview.list(filters);
+      await operations.auditStagingCatalogReview(
+        principal,
+        newAdminCorrelationId(),
+        page.items.length,
+      );
+      return this.render(200, kinguinReviewContent(page, filters), principal);
+    }
     const result = await operations.listProducts(
       principal,
       productListQuery(request.query),
@@ -843,7 +874,7 @@ export class AdminHttpController {
     );
     return this.render(
       200,
-      productListContent(result, request.query),
+      productListContent(result, request.query, Boolean(this.kinguinReview)),
       principal,
     );
   }
@@ -3375,6 +3406,7 @@ const customerDetailContent = (
 const productListContent = (
   result: AdminProductListResult,
   query: URLSearchParams,
+  showKinguinReview: boolean,
 ): string => {
   const hasFilters = [
     "status",
@@ -3410,7 +3442,77 @@ const productListContent = (
             return `<tr><td data-label="Produkt"><span class="product-cell"><span class="product-media">${icon("package")}</span><span class="cell-stack"><strong>${escapeHtml(item.title)}</strong><small title="Produkt-ID: ${escapeHtml(item.productId)}">ID ${escapeHtml(shortIdentifier(item.productId))}</small></span></span></td><td data-label="Plattform / Typ"><span class="cell-stack"><strong>${escapeHtml(adminProductPlatformLabel(item.platform))}</strong><small>${escapeHtml(adminProductTypeLabel(item.productType))}</small></span></td><td data-label="Lebenszyklus"><span class="status status-${escapeHtml(item.lifecycle.toLowerCase())}">${escapeHtml(adminProductLifecycleLabel(item.lifecycle))}</span><small>${item.active ? "Aktiv" : "Inaktiv"}</small></td><td data-label="Angebote"><span class="cell-stack"><strong>${item.offerCount}</strong><small>${item.supplierCount} Lieferant${item.supplierCount === 1 ? "" : "en"}</small></span></td><td data-label="Veröffentlichung"><span class="status status-${item.publicationState.toLowerCase()}">${item.publicationState === "PUBLISHED" ? "Veröffentlicht" : "Nicht veröffentlicht"}</span></td><td data-label="Verfügbarkeit"><span class="status status-${item.availableOfferCount > 0 ? "active" : "disabled"}">${item.availableOfferCount > 0 ? `${item.availableOfferCount} lieferbar` : "Nicht lieferbar"}</span></td><td data-label="Aktualisiert">${escapeHtml(formatDate(item.updatedAt))}</td><td data-label="Aktion"><a class="row-action" href="${escapeHtml(detail)}">Öffnen ${icon("arrow")}</a></td></tr>`;
           })
           .join("")}</tbody></table></div>`;
-  return `${pageActionBar("Produkte / Katalog", "Digitale Produkte und ihre operativen Katalogzustände verwalten.", actions)}<section class="metric-grid product-metrics" aria-label="Globale Produktkennzahlen">${metric("Gesamtprodukte", result.metrics.totalProducts, { href: viewHref(), iconName: "package", detail: "Alle Katalogprodukte", selected: !query.get("view") })}${metric("Aktive Produkte", result.metrics.activeProducts, { href: viewHref("ACTIVE"), iconName: "tag", detail: "Aktive Datensätze", selected: query.get("view") === "ACTIVE" })}${metric("Mit Lieferantenangebot", result.metrics.productsWithOffers, { href: viewHref("WITH_OFFERS"), iconName: "truck", detail: "Aktive Angebote", selected: query.get("view") === "WITH_OFFERS" })}${metric("Lieferbar", result.metrics.availableProducts, { href: viewHref("AVAILABLE"), iconName: "package", detail: "Verfügbares Lieferantenangebot", selected: query.get("view") === "AVAILABLE" })}</section>${productFilterPanel(query, hidden)}<section class="content-section operations-section products-section flush"><div class="section-heading"><div><h2>Katalogprodukte</h2><span>${result.items.length} von ${result.totalCount} in dieser Ansicht</span></div>${productResultControls(result, hidden)}</div>${rows}${operationalPagination(result, query, "/admin/catalog")}</section>`;
+  const reviewLink = showKinguinReview
+    ? `<a class="button-quiet" href="/admin/catalog?source=${kinguinReviewSource}">${icon("package")} Kinguin Sandbox</a>`
+    : "";
+  return `${pageActionBar("Produkte / Katalog", "Digitale Produkte und ihre operativen Katalogzustände verwalten.", actions + reviewLink)}<section class="metric-grid product-metrics" aria-label="Globale Produktkennzahlen">${metric("Gesamtprodukte", result.metrics.totalProducts, { href: viewHref(), iconName: "package", detail: "Alle Katalogprodukte", selected: !query.get("view") })}${metric("Aktive Produkte", result.metrics.activeProducts, { href: viewHref("ACTIVE"), iconName: "tag", detail: "Aktive Datensätze", selected: query.get("view") === "ACTIVE" })}${metric("Mit Lieferantenangebot", result.metrics.productsWithOffers, { href: viewHref("WITH_OFFERS"), iconName: "truck", detail: "Aktive Angebote", selected: query.get("view") === "WITH_OFFERS" })}${metric("Lieferbar", result.metrics.availableProducts, { href: viewHref("AVAILABLE"), iconName: "package", detail: "Verfügbares Lieferantenangebot", selected: query.get("view") === "AVAILABLE" })}</section>${productFilterPanel(query, hidden)}<section class="content-section operations-section products-section flush"><div class="section-heading"><div><h2>Katalogprodukte</h2><span>${result.items.length} von ${result.totalCount} in dieser Ansicht</span></div>${productResultControls(result, hidden)}</div>${rows}${operationalPagination(result, query, "/admin/catalog")}</section>`;
+};
+
+const kinguinReviewContent = (
+  result: KinguinReviewPage,
+  query: KinguinReviewQuery,
+): string => {
+  const base = `/admin/catalog?source=${kinguinReviewSource}`;
+  const heading = pageActionBar(
+    "Kinguin Sandbox",
+    "Sandbox-Katalog · Nicht im Shop",
+    '<a class="button-quiet" href="/admin/catalog">Zurück zum Katalog</a>',
+  );
+  if (result.state !== "SUCCEEDED") {
+    const stateLabel = {
+      NOT_IMPORTED: "Noch kein Sandbox-Import vorhanden",
+      RUNNING: "Sandbox-Import läuft",
+      FAILED: "Letzter Sandbox-Import fehlgeschlagen",
+    }[result.state];
+    return `${heading}<section class="content-section"><h2>${stateLabel}</h2></section>`;
+  }
+  const href = (page: number, category = query.category): string => {
+    const search = new URLSearchParams({ source: kinguinReviewSource });
+    if (query.search) search.set("search", query.search);
+    if (category) search.set("category", category);
+    if (query.decision) search.set("decision", query.decision);
+    if (page > 1) search.set("page", String(page));
+    return escapeHtml(`/admin/catalog?${search.toString()}`);
+  };
+  const option = (value: string, label: string, selected: string) =>
+    `<option value="${escapeHtml(value)}"${value === selected ? " selected" : ""}>${escapeHtml(label)}</option>`;
+  const categories = [...result.categories].sort((a, b) =>
+    kinguinReviewCategoryLabel(a).localeCompare(
+      kinguinReviewCategoryLabel(b),
+      "de",
+    ),
+  );
+  const filters = `<section class="content-section flush" aria-label="Sandbox-Filter"><form class="product-filter-grid" method="get" action="/admin/catalog"><input type="hidden" name="source" value="${kinguinReviewSource}"><label>Produktname oder Kennung<span class="search-field">${icon("search")}<input type="search" name="search" maxlength="120" value="${escapeHtml(query.search)}"></span></label><label>Kategorie<select name="category">${option("", "Alle Kategorien", query.category)}${[...categories, kinguinReviewUnclassified].map((slug) => option(slug, kinguinReviewCategoryLabel(slug), query.category)).join("")}</select></label><label>Deutschland-Eignung<select name="decision">${option("", "Alle Entscheidungen", query.decision)}${kinguinReviewDecisions.map((value) => option(value, kinguinReviewDecisionLabel(value), query.decision)).join("")}</select></label><div class="filter-actions"><button type="submit">Anwenden</button><a class="reset-link" href="${base}">Zurücksetzen</a></div></form></section>`;
+  const rows = result.items
+    .map((row) => {
+      const categoryLinks =
+        row.categories.length === 0
+          ? "Nicht zugeordnet"
+          : row.categories
+              .map(
+                (slug) =>
+                  `<a href="${href(1, slug)}">${escapeHtml(kinguinReviewCategoryLabel(slug))}</a>`,
+              )
+              .join("");
+      const tone = {
+        ALLOWED: "active",
+        BLOCKED: "failed",
+        REVIEW_REQUIRED: "warning",
+        DISABLED: "disabled",
+        UNASSESSED: "unknown",
+      }[row.decision];
+      return `<tr><td data-label="Produkt"><span class="cell-stack"><strong>${escapeHtml(row.title)}</strong><small>ID ${escapeHtml(row.id)}</small></span></td><td data-label="Plattform / Typ"><span class="cell-stack"><strong>${escapeHtml(adminProductPlatformLabel(row.platform))}</strong><small>${escapeHtml(adminProductTypeLabel(row.type))}</small></span></td><td data-label="Kategorien"><span class="cell-stack">${categoryLinks}</span></td><td data-label="Deutschland-Eignung"><span class="status status-${tone}">${escapeHtml(kinguinReviewDecisionLabel(row.decision))}</span></td><td data-label="Sandbox-Angebote"><span class="cell-stack"><strong>${formatCount(row.offers)}</strong>${row.offers ? `<small>${formatCount(row.allowed)} geeignet · ${formatCount(row.blocked)} gesperrt · ${formatCount(row.review)} in Prüfung${row.disabled ? ` · ${formatCount(row.disabled)} deaktiviert` : ""}</small>` : ""}</span></td></tr>`;
+    })
+    .join("");
+  const table = rows
+    ? `<div class="table-wrap"><table class="operations-table"><thead><tr><th scope="col">Produkt</th><th scope="col">Plattform / Typ</th><th scope="col">Kategorien</th><th scope="col">Deutschland-Eignung</th><th scope="col">Sandbox-Angebote</th></tr></thead><tbody>${rows}</tbody></table></div>`
+    : `<div class="empty-state"><strong>Keine passenden Produkte</strong></div>`;
+  const pages = Math.ceil(result.matched / kinguinReviewPageSize);
+  const pagination =
+    pages > 1 || query.page > 1
+      ? `<nav class="order-pagination" aria-label="Sandbox-Katalogseiten">${query.page > 1 ? `<a class="pagination" href="${href(query.page > pages + 1 ? 1 : query.page - 1)}">Zurück</a>` : "<span></span>"}<span>Seite ${query.page} von ${Math.max(1, pages)}</span>${query.page < pages ? `<a class="pagination" href="${href(query.page + 1)}">Weiter</a>` : "<span></span>"}</nav>`
+      : "";
+  return `${heading}${filters}<section class="content-section operations-section flush"><div class="section-heading"><div><h2>Sandbox-Produkte</h2><span>${formatCount(result.matched)} von ${formatCount(result.total)} Produkten</span></div><span class="status status-info">Nur Staging</span></div>${table}${pagination}</section>`;
 };
 
 const productFilterPanel = (

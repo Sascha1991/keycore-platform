@@ -11,6 +11,11 @@ import {
   localKinguinDatabaseUrl,
 } from "../suppliers/kinguin/kinguin-local-import.js";
 import { FetchKinguinHttpTransport } from "../suppliers/kinguin/kinguin-supplier.js";
+import { PostgresTransactionBoundary } from "./client.js";
+import {
+  openStagingKinguinReviewPool,
+  PostgresStagingKinguinReview,
+} from "./staging-kinguin-review.js";
 
 const databaseUrl = process.env.KEYCORE_KINGUIN_IMPORT_TEST_DATABASE_URL;
 
@@ -43,6 +48,16 @@ describe.skipIf(!databaseUrl)(
     it("imports two pages, preserves categories on replay and leaves checkout/publication empty", async () => {
       const url = localKinguinDatabaseUrl(databaseUrl);
       const db = new Client({ connectionString: url });
+      const readPool = openStagingKinguinReviewPool(url);
+      const review = new PostgresStagingKinguinReview(
+        new PostgresTransactionBoundary(readPool),
+      );
+      const filters = {
+        category: "",
+        decision: "" as const,
+        page: 1,
+        search: "",
+      };
       const stats = { requests: 0 };
       const products = Array.from({ length: 52 }, (_, index) =>
         fixture(index + 1),
@@ -82,6 +97,16 @@ describe.skipIf(!databaseUrl)(
           "SELECT count(*)::int AS count FROM supplier_products",
         );
         expect(initial.rows[0]?.count).toBe(0);
+        expect(await review.list(filters)).toMatchObject({
+          state: "NOT_IMPORTED",
+          total: 0,
+          items: [],
+        });
+        await expect(
+          readPool.query(
+            "UPDATE supplier_products SET title = title WHERE false",
+          ),
+        ).rejects.toMatchObject({ code: "25006" });
         await new Promise<void>((resolve, reject) => {
           server.once("error", reject).listen(0, "127.0.0.1", resolve);
         });
@@ -157,10 +182,66 @@ describe.skipIf(!databaseUrl)(
           products: 52,
           publications: 0,
         });
+        const page = await review.list({ ...filters, decision: "ALLOWED" });
+        expect(page).toMatchObject({
+          state: "SUCCEEDED",
+          total: 52,
+          matched: 50,
+        });
+        expect(page.items).toHaveLength(25);
+        expect(page.items.every((item) => item.decision === "ALLOWED")).toBe(
+          true,
+        );
+        const secondPage = await review.list({
+          ...filters,
+          decision: "ALLOWED",
+          page: 2,
+        });
+        expect(secondPage.items).toHaveLength(25);
+        expect(
+          secondPage.items.some((item) =>
+            page.items.some((first) => first.id === item.id),
+          ),
+        ).toBe(false);
+        expect(
+          await review.list({
+            ...filters,
+            category: "games-plattformen-pc-steam",
+            decision: "ALLOWED",
+            search: "STRATEGY",
+          }),
+        ).toMatchObject({
+          matched: 1,
+          items: [{ id: "synthetic-catalog-2", allowed: 1 }],
+        });
+        expect(
+          await review.list({
+            ...filters,
+            category: "software",
+            decision: "BLOCKED",
+          }),
+        ).toMatchObject({
+          matched: 1,
+          items: [{ id: "synthetic-catalog-51", blocked: 1 }],
+        });
+        expect(
+          await review.list({ ...filters, decision: "REVIEW_REQUIRED" }),
+        ).toMatchObject({
+          matched: 1,
+          items: [{ id: "synthetic-catalog-52", review: 1 }],
+        });
+        await db.query(`INSERT INTO catalog_sync_runs(supplier_id, mode, status, started_at)
+          SELECT id, 'FULL', 'FAILED', now() + interval '1 minute' FROM suppliers WHERE supplier_code = 'kinguin'`);
+        expect(await review.list(filters)).toMatchObject({
+          state: "FAILED",
+          matched: 0,
+          items: [],
+        });
       } finally {
         server.closeAllConnections();
         server.close();
         await db.end();
+        await readPool.end();
       }
     }, 20_000);
   },

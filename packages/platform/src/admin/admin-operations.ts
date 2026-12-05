@@ -781,6 +781,20 @@ export class AdminOperationsService {
     return product;
   }
 
+  public async auditStagingCatalogReview(
+    principal: AdminPrincipal,
+    correlationId: CorrelationId,
+    resultCount: number,
+  ): Promise<void> {
+    this.require(principal, "CATALOG_VIEW");
+    await this.auditRead(
+      principal,
+      correlationId,
+      "ADMIN_KINGUIN_REVIEW_VIEWED",
+      resultCount,
+    );
+  }
+
   public async listSuppliers(
     principal: AdminPrincipal,
     query: AdminSupplierQuery,
