@@ -94,6 +94,7 @@ describe("staging storefront browser adapter", () => {
       facets: [],
       products: [
         {
+          previewId: "1234567890abcdef00000000",
           tags: ["games"],
           title: "Synthetic EU",
           verification: "TITLE_HINT" as const,
@@ -101,9 +102,31 @@ describe("staging storefront browser adapter", () => {
       ],
     };
     const runtime = await harness(undefined, {
-      kinguinPreview: async () => {
-        reads++;
-        return fixtures;
+      kinguinPreview: {
+        storefrontPreview: async () => fixtures,
+        storefrontThumbnails: async () => {
+          reads++;
+          return { ...fixtures, thumbnails: {} };
+        },
+        storefrontProduct: async (id) => {
+          const product = fixtures.products.find((row) => row.previewId === id);
+          return product
+            ? {
+                product,
+                facets: [],
+                media: {
+                  cover: null,
+                  thumbnail: null,
+                  gallery: [],
+                  description: "Synthetic description",
+                  developers: [],
+                  publishers: [],
+                  languages: [],
+                  releaseDate: null,
+                },
+              }
+            : null;
+        },
       },
       storefrontAvailable: async () => open,
     });
@@ -120,7 +143,27 @@ describe("staging storefront browser adapter", () => {
     const response = await runtime.bridge.handle(request);
     expect(response.statusCode).toBe(200);
     expect(response.headers["Cache-Control"]).toContain("no-store");
-    expect(json(response.body)).toEqual({ status: "OK", ...fixtures });
+    expect(json(response.body)).toEqual({
+      status: "OK",
+      ...fixtures,
+      thumbnails: {},
+    });
+    const menu = await runtime.bridge.handle(
+      signed({ method: "GET", path: path + "/menu" }),
+    );
+    expect(json(menu.body)).toEqual({ status: "OK", facets: [] });
+    const detail = await runtime.bridge.handle(
+      signed({ method: "GET", path: path + "/1234567890abcdef00000000" }),
+    );
+    expect(json(detail.body)).toMatchObject({
+      status: "OK",
+      media: { description: "Synthetic description" },
+    });
+    expect(
+      await runtime.bridge.handle(
+        signed({ method: "GET", path: path + "/ffffffffffffffffffffffff" }),
+      ),
+    ).toMatchObject({ statusCode: 404 });
     const catalog = await runtime.bridge.handle(
       signed({ method: "GET", path: "/v1/catalog" }),
     );

@@ -6,7 +6,7 @@ namespace KeyRaNo\Storefront;
 
 final class Storefront
 {
-    public static function header(string $content, array $block, array $preview_facets = []): string
+    public static function header(string $content, array $block, ?array $preview_facets = null): string
     {
         $attributes = $block['attrs'] ?? [];
         if (
@@ -19,6 +19,8 @@ final class Storefront
         $shop_url = self::shop_url();
         $catalog_url = (is_shop() && ! is_search() ? '' : $shop_url) . '#keyrano-katalog';
         $categories = self::categories();
+        $sandbox = 'staging' === wp_get_environment_type();
+        $preview_facets ??= $sandbox ? Kinguin_Preview::menu_facets() : [];
         $query = is_search() && 'product' === get_query_var('post_type') ? get_search_query(false) : '';
         $account_url = wc_get_page_permalink('myaccount');
         $cart_url = wc_get_cart_url();
@@ -74,14 +76,14 @@ final class Storefront
                             <?php foreach ($categories as $category) : ?>
                                 <li><a href="<?php echo esc_url($category['url']); ?>"><?php echo esc_html($category['name']); ?></a></li>
                             <?php endforeach; ?>
-                            <?php if ('staging' === wp_get_environment_type()) : ?>
-                                <li><a href="<?php echo esc_url(Kinguin_Preview::url()); ?>"><?php esc_html_e('Kinguin-Vorschau · Staging', 'keycore-platform'); ?></a></li>
+                            <?php if ($sandbox) : ?>
+                                <li><a href="<?php echo esc_url(Kinguin_Preview::url()); ?>"><?php esc_html_e('Alle Kinguin-Produkte · Staging', 'keycore-platform'); ?></a></li>
                                 <?php foreach (Kinguin_Preview::groups() as $group => $label) : ?>
                                     <?php $entries = array_filter($preview_facets, static fn (array $facet): bool => $facet['group'] === $group); ?>
                                     <?php if ([] === $entries) { continue; } ?>
-                                    <li class="keyrano-preview-menu-group"><?php echo esc_html($label); ?></li>
+                                    <li class="keyrano-preview-menu-group"><?php echo esc_html($label . ' · Kinguin'); ?></li>
                                     <?php foreach ($entries as $facet) : ?>
-                                        <li><a href="<?php echo esc_url(Kinguin_Preview::url($facet['slug'])); ?>"><?php echo esc_html($facet['label']); ?></a></li>
+                                        <li><a href="<?php echo esc_url(Kinguin_Preview::url($facet['slug'])); ?>"><?php echo esc_html($facet['label']); ?><span class="keyrano-preview-menu-count"><?php echo (int) $facet['count']; ?></span></a></li>
                                     <?php endforeach; ?>
                                 <?php endforeach; ?>
                             <?php endif; ?>

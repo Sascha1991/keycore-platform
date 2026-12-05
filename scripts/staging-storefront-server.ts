@@ -108,7 +108,7 @@ async function dependencies() {
     }),
     guestOrderClaim: createPostgresStagingGuestOrderClaim(database),
     invoiceAudit: new PostgresAuditEventRepository(database),
-    kinguinPreview: () => kinguinReview.storefrontPreview(),
+    kinguinPreview: kinguinReview,
     purchaseDocuments: new PostgresStagingPurchaseDocuments(
       database,
       required("KEYCORE_FULFILLMENT_MASTER_KEY"),

@@ -41,7 +41,9 @@ function __(string $value, string $domain): string { return $value; }
 function plugins_url(string $path, string $file): string { return '/plugins/keycore-platform/' . $path; }
 function wp_enqueue_style(string $handle, string $src, array $deps, string $version): void {}
 function home_url(string $path = ''): string { return 'https://staging.keyrano.de' . $path; }
-function add_query_arg(string $key, string $value, string $url): string { return $url . '?' . http_build_query([$key => $value]); }
+function add_query_arg(string $key, string $value, string $url): string { return $url . (str_contains($url, '?') ? '&' : '?') . http_build_query([$key => $value]); }
+function wp_strip_all_tags(string $text): string { return strip_tags(preg_replace('/<(script|style)\b[^>]*>.*?<\/\1>/is', '', $text) ?? ''); }
+function wpautop(string $text): string { return '<p>' . str_replace("\n\n", '</p><p>', $text) . '</p>'; }
 function admin_url(string $path = ''): string { return '/wp-admin/' . $path; }
 function esc_url(string $value): string { return $value; }
 function esc_html__(string $value, string $domain): string { return $value; }
@@ -138,6 +140,12 @@ function wp_remote_request(string $url, array $arguments): array
     }
     if (str_ends_with($url, '/v1/kinguin-sandbox-preview')) {
         $payload = $GLOBALS['keyrano_preview_fixture'];
+    }
+    if (str_ends_with($url, '/v1/kinguin-sandbox-preview/menu')) {
+        $payload = ['status' => 'OK', 'facets' => $GLOBALS['keyrano_preview_fixture']['facets'] ?? []];
+    }
+    if (str_contains($url, '/v1/kinguin-sandbox-preview/0123456789abcdef01234567')) {
+        $payload = $GLOBALS['keyrano_detail_fixture'];
     }
     $body = json_encode($payload, JSON_UNESCAPED_SLASHES);
     $timestamp = gmdate('c');
@@ -362,15 +370,19 @@ assert_true(str_contains($header_html, '?keyrano_kinguin_preview=all'), 'Staging
 $GLOBALS['keyrano_preview_fixture'] = [
     'status' => 'OK',
     'products' => [
-        ['title' => 'Synthetic <script>alert(1)</script> EU', 'tags' => ['games', 'games-plattformen-pc-steam'], 'verification' => 'TITLE_HINT'],
-        ['title' => 'Synthetic verified software', 'tags' => ['software'], 'verification' => 'VERIFIED'],
+        ['previewId' => '0123456789abcdef01234567', 'title' => 'Synthetic <script>alert(1)</script> EU', 'tags' => ['games', 'games-plattformen-pc-steam'], 'verification' => 'TITLE_HINT'],
+        ['previewId' => '0123456789abcdef00000000', 'title' => 'Synthetic verified software', 'tags' => ['software'], 'verification' => 'VERIFIED'],
     ],
     'facets' => [
         ['slug' => 'games', 'label' => 'Spiele', 'group' => 'CATEGORY', 'count' => 1],
         ['slug' => 'games-plattformen-pc-steam', 'label' => 'PC / Steam', 'group' => 'PLATFORM', 'count' => 1],
         ['slug' => 'software', 'label' => 'Software', 'group' => 'CATEGORY', 'count' => 1],
     ],
+    'thumbnails' => ['0123456789abcdef01234567' => 'https://cdns.kinguin.net/products/screenshot.png'],
 ];
+$normal_menu = $header_filter('', $header_block);
+assert_true(str_contains($normal_menu, '?keyrano_kinguin_preview=games-plattformen-pc-steam'), 'Normal product menu does not link directly to the Kinguin platform');
+assert_true(str_contains($normal_menu, 'Kategorien · Kinguin') && str_contains($normal_menu, 'Plattformen · Kinguin'), 'Normal product menu has no Kinguin groups');
 $preview_bridge = new \KeyRaNo\Storefront\Bridge_Client();
 $_GET['keyrano_kinguin_preview'] = 'all';
 assert_true(\KeyRaNo\Storefront\Kinguin_Preview::requested(), 'Staging preview request is not recognized');
@@ -381,11 +393,37 @@ assert_true(200 === $view['status'] && 2 === $view['total'] && 1 === count($view
 ob_start();
 require __DIR__ . '/../templates/kinguin-preview.php';
 $preview_html = (string) ob_get_clean();
-assert_true(substr_count($preview_html, 'keyrano_kinguin_preview=games-plattformen-pc-steam') === 2, 'Platform is missing from Products menu or preview filters');
+assert_true(substr_count($preview_html, 'keyrano_kinguin_preview=games-plattformen-pc-steam') === 3, 'Platform is missing from Products menu, preview filters or product link');
+assert_true(str_contains($preview_html, 'keyrano_kinguin_product=0123456789abcdef01234567') && str_contains($preview_html, 'src="https://cdns.kinguin.net/products/screenshot.png"'), 'Product is not clickable with the supplier image');
 assert_true(str_contains($preview_html, 'Nicht kaufbar') && str_contains($preview_html, 'EU-/Global-Titelhinweis'), 'Preview does not distinguish an unverified, non-purchasable entry');
 assert_true(str_contains($preview_html, '&lt;script&gt;') && ! str_contains($preview_html, '<script>') && ! str_contains($preview_html, 'Synthetic verified software'), 'Preview rendered unescaped or out-of-filter data');
 assert_true(! str_contains($preview_html, 'add-to-cart'), 'Preview contains a purchase control');
 assert_true(404 === \KeyRaNo\Storefront\Kinguin_Preview::view($preview_payload, 'missing')['status'], 'Invalid preview facet was not rejected');
+$GLOBALS['keyrano_detail_fixture'] = [
+    'status' => 'OK',
+    'product' => $GLOBALS['keyrano_preview_fixture']['products'][0],
+    'facets' => [$GLOBALS['keyrano_preview_fixture']['facets'][0]],
+    'media' => [
+        'description' => '<p>Provider &amp; catalog.</p><script>unexpected-code</script><p>Second paragraph.</p>',
+        'cover' => 'https://unrelated.example/cover.png',
+        'gallery' => ['https://cdns.kinguin.net/products/screenshot.png', 'https://cdns.kinguin.net/products/unsafe.svg'],
+        'developers' => ['Sample Studio'],
+        'releaseDate' => '2025-11-24',
+    ],
+];
+$id = '0123456789abcdef01234567';
+$detail_payload = $preview_bridge->kinguin_sandbox_preview($id);
+$detail = \KeyRaNo\Storefront\Kinguin_Preview::detail($detail_payload, $id);
+assert_true(null === \KeyRaNo\Storefront\Kinguin_Preview::detail($detail_payload, '0123456789abcdef00000000'), 'Detail for the wrong product was accepted');
+$view = null;
+$filter = 'games';
+ob_start();
+require __DIR__ . '/../templates/kinguin-preview.php';
+$detail_html = (string) ob_get_clean();
+assert_true(str_contains($detail_html, 'Provider &amp; catalog.') && str_contains($detail_html, 'Second paragraph.') && str_contains($detail_html, 'Sample Studio'), 'Product description or facts missing');
+assert_true(str_contains($detail_html, 'src="https://cdns.kinguin.net/products/screenshot.png"') && str_contains($detail_html, 'keyrano_kinguin_preview=games'), 'Product screenshot or category back link missing');
+assert_true(! preg_match('/unexpected-code|unsafe\.svg|unrelated\.example|add-to-cart/', $detail_html), 'Detail rendered unsafe content or a purchase control');
+unset($detail, $filter);
 $GLOBALS['keyrano_test_environment'] = 'production';
 $_GET['keyrano_kinguin_preview'] = 'all';
 assert_true(! \KeyRaNo\Storefront\Kinguin_Preview::requested() && null === $preview_bridge->kinguin_sandbox_preview(), 'Preview is enabled in production');
@@ -686,6 +724,7 @@ $promotion_product->update_meta_data('_keyrano_managed', '1');
 $promotion_product->update_meta_data('_keyrano_public_reference', 'synthetic-de-adventure');
 $GLOBALS['keyrano_cart'] = new WC_Cart([['data' => $promotion_product, 'quantity' => 1]]);
 $promotion_filter = $GLOBALS['keyrano_test_filter_callbacks']['woocommerce_get_shop_coupon_data']['callback'];
+$GLOBALS['keyrano_remote_requests'] = [];
 $promotion_data = $promotion_filter(false, 'staging20');
 assert_true(is_array($promotion_data), 'Applicable authoritative promotion was not exposed as a virtual WooCommerce coupon');
 assert_true('2.59' === ($promotion_data['amount'] ?? null), 'Authoritative promotion amount changed in WooCommerce');

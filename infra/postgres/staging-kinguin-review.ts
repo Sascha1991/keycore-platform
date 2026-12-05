@@ -8,10 +8,13 @@ import {
   type KinguinReviewQuery,
 } from "../admin/staging-kinguin-review.js";
 import { kinguinImportDatabase } from "../suppliers/kinguin/kinguin-local-import.js";
+import { parseKinguinSandboxMedia } from "../suppliers/kinguin/kinguin-sandbox-media.js";
 import {
+  kinguinPreviewId,
   kinguinPreviewLimit,
   projectStagingKinguinPreview,
   type StagingKinguinPreview,
+  type StagingKinguinPreviewDetail,
 } from "../storefront/staging-kinguin-preview.js";
 import type { Queryable } from "./client.js";
 
@@ -45,12 +48,68 @@ export class PostgresStagingKinguinReview implements KinguinReviewPort {
   }
 
   public async storefrontPreview(): Promise<StagingKinguinPreview | null> {
-    return projectStagingKinguinPreview(
-      await this.readPage(
-        { category: "", decision: "ALLOWED", page: 1, search: "" },
-        kinguinPreviewLimit,
-      ),
+    return projectStagingKinguinPreview(await this.germanySnapshot());
+  }
+
+  public async germanySnapshot(): Promise<KinguinReviewPage> {
+    return this.readPage(
+      { category: "", decision: "ALLOWED", page: 1, search: "" },
+      kinguinPreviewLimit,
     );
+  }
+
+  public async storefrontThumbnails(): Promise<
+    | (StagingKinguinPreview & {
+        readonly thumbnails: Readonly<Record<string, string>>;
+      })
+    | null
+  > {
+    const snapshot = await this.germanySnapshot();
+    const preview = projectStagingKinguinPreview(snapshot);
+    if (!preview) return null;
+    const { rows } = await this.database.query<{ id: string; media: unknown }>(
+      `SELECT sp.supplier_product_id AS id, jsonb_build_object(
+          'cover', sp.raw_metadata -> 'sandboxDisplay' -> 'cover',
+          'thumbnail', sp.raw_metadata -> 'sandboxDisplay' -> 'thumbnail',
+          'gallery', jsonb_build_array(sp.raw_metadata -> 'sandboxDisplay' -> 'gallery' -> 0)
+        ) AS media
+        FROM supplier_products sp JOIN suppliers s ON s.id = sp.supplier_id
+        WHERE s.supplier_code = 'kinguin' AND sp.active AND sp.supplier_product_id = ANY($1::text[])`,
+      [snapshot.items.map((row) => row.id)],
+    );
+    const thumbnails: Record<string, string> = {};
+    for (const row of rows) {
+      const media = parseKinguinSandboxMedia(row.media);
+      const image = media.thumbnail ?? media.cover ?? media.gallery[0];
+      if (image) thumbnails[kinguinPreviewId(row.id)] = image;
+    }
+    return { ...preview, thumbnails };
+  }
+
+  public async storefrontProduct(
+    id: string,
+  ): Promise<StagingKinguinPreviewDetail | null> {
+    const snapshot = await this.germanySnapshot();
+    const preview = projectStagingKinguinPreview(snapshot);
+    const product = preview?.products.find((row) => row.previewId === id);
+    const row = snapshot.items.find(
+      (entry) => kinguinPreviewId(entry.id) === id,
+    );
+    if (!preview || !product || !row) return null;
+    const { rows } = await this.database.query<{ media: unknown }>(
+      `SELECT sp.raw_metadata -> 'sandboxDisplay' AS media
+        FROM supplier_products sp JOIN suppliers s ON s.id = sp.supplier_id
+        WHERE s.supplier_code = 'kinguin' AND sp.active AND sp.supplier_product_id = $1`,
+      [row.id],
+    );
+    if (rows.length !== 1) return null;
+    return {
+      product,
+      facets: preview.facets.filter((facet) =>
+        product.tags.includes(facet.slug),
+      ),
+      media: parseKinguinSandboxMedia(rows[0]?.media),
+    };
   }
 
   private async readPage(
