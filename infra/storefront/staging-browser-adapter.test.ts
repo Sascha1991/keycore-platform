@@ -87,6 +87,54 @@ describe("staging storefront browser adapter", () => {
     );
   });
 
+  it("serves the sandbox preview only on its signed read route while open", async () => {
+    let open = true;
+    let reads = 0;
+    const fixtures = {
+      facets: [],
+      products: [
+        {
+          tags: ["games"],
+          title: "Synthetic EU",
+          verification: "TITLE_HINT" as const,
+        },
+      ],
+    };
+    const runtime = await harness(undefined, {
+      kinguinPreview: async () => {
+        reads++;
+        return fixtures;
+      },
+      storefrontAvailable: async () => open,
+    });
+    const path = "/v1/kinguin-sandbox-preview";
+    const request = signed({ method: "GET", path });
+    expect(
+      await runtime.bridge.handle({ ...request, signature: "invalid" }),
+    ).toMatchObject({ statusCode: 403 });
+    expect(
+      (await runtime.bridge.handle(signed({ method: "POST", path })))
+        .statusCode,
+    ).not.toBe(200);
+    expect(reads).toBe(0);
+    const response = await runtime.bridge.handle(request);
+    expect(response.statusCode).toBe(200);
+    expect(response.headers["Cache-Control"]).toContain("no-store");
+    expect(json(response.body)).toEqual({ status: "OK", ...fixtures });
+    const catalog = await runtime.bridge.handle(
+      signed({ method: "GET", path: "/v1/catalog" }),
+    );
+    expect(catalog.body).not.toContain("Synthetic EU");
+    open = false;
+    expect(await runtime.bridge.handle(request)).toMatchObject({
+      statusCode: 503,
+    });
+    expect(reads).toBe(1);
+    expect(await (await harness()).bridge.handle(request)).toMatchObject({
+      statusCode: 503,
+    });
+  });
+
   it("returns owner-filtered account data without revealing the synthetic value", async () => {
     const runtime = await harness();
     const response = await runtime.bridge.handle(

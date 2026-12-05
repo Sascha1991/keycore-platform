@@ -23,6 +23,7 @@ import {
   type SupportCaseService,
 } from "../../packages/platform/src/contracts.js";
 import { publishableStagingCatalog } from "./staging-catalog.js";
+import type { StagingKinguinPreview } from "./staging-kinguin-preview.js";
 import {
   type StagingCheckoutPort,
   type StagingPaymentOutcome,
@@ -63,6 +64,7 @@ export interface StagingStorefrontBridgeOptions {
   readonly guestOrderClaim: StagingGuestOrderClaimPort;
   readonly promotions?: Pick<PromotionRepository, "quote">;
   readonly storefrontAvailable?: () => Promise<boolean>;
+  readonly kinguinPreview?: () => Promise<StagingKinguinPreview | null>;
   readonly supportService?: SupportCaseService;
   readonly sendSupportConfirmation?: (
     recipient: CustomerId,
@@ -166,6 +168,19 @@ export class StagingStorefrontBridge {
       !(await this.storefrontAvailable())
     ) {
       return respond(503, { code: "STOREFRONT_MAINTENANCE", status: "ERROR" });
+    }
+
+    if (
+      request.method === "GET" &&
+      request.path === "/v1/kinguin-sandbox-preview"
+    ) {
+      const preview = await this.options.kinguinPreview?.();
+      return preview
+        ? respond(200, { status: "OK", ...preview })
+        : respond(503, {
+            code: "KINGUIN_PREVIEW_UNAVAILABLE",
+            status: "ERROR",
+          });
     }
 
     if (request.method === "POST" && request.path === "/v1/promotions/quote") {

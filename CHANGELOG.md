@@ -7,6 +7,9 @@
   stays in a separate database and is not published to the shop.
   EU and Global title hints can be shown separately from verified Germany
   decisions without changing publication eligibility.
+- Added a non-purchasable Kinguin Sandbox preview in the Staging shop product
+  menu. Category and platform filters use the same Germany selection as the
+  Admin review without writing WooCommerce products or exposing offers.
 
 - Added a sandbox-only Kinguin ESA v2 catalog importer for a dedicated local
   PostgreSQL database. The import records mapped category slugs, text-key stock

@@ -305,6 +305,23 @@ describe.skipIf(!databaseUrl)(
         expect(
           await review.list({ ...filters, decision: "VERIFIED_ALLOWED" }),
         ).toMatchObject({ matched: 50 });
+        const preview = await review.storefrontPreview();
+        expect(preview?.products).toHaveLength(53);
+        expect(
+          preview?.products.filter((row) => row.verification === "VERIFIED"),
+        ).toHaveLength(50);
+        expect(
+          preview?.products
+            .filter((row) => row.verification === "TITLE_HINT")
+            .map((row) => row.title)
+            .sort(),
+        ).toEqual(hints.items.map((row) => row.title).sort());
+        expect(preview?.facets).toContainEqual(
+          expect.objectContaining({
+            group: "PLATFORM",
+            slug: "games-plattformen-pc-steam",
+          }),
+        );
         expect(
           await review.list({
             ...filters,
@@ -326,6 +343,7 @@ describe.skipIf(!databaseUrl)(
           matched: 0,
           items: [],
         });
+        expect(await review.storefrontPreview()).toBeNull();
       } finally {
         server.closeAllConnections();
         server.close();
