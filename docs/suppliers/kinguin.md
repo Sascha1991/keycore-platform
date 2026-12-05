@@ -117,6 +117,24 @@ The decisions are stored as metadata for a later approved storefront
 projection; importing an offer does not make it saleable. Incremental refresh,
 webhooks, pricing and publication must be verified separately before rollout.
 
+## Hosted Staging Admin Review
+
+The Staging Admin links to **Kinguin Sandbox** under **Produkte / Katalog**.
+That view has its own search, category and Germany eligibility filters.
+Product-level eligibility reflects the current offers: any allowed offer is
+enough for the Germany filter, otherwise a pending review takes precedence
+over explicit blocks. Individual decision counts are shown in each row.
+Only a completed full snapshot is shown; a running or failed latest import
+does not expose partially refreshed rows.
+
+The Staging Admin connects read-only to the sibling PostgreSQL database
+`keycore_kinguin_import`. The normal staging catalog, checkout, pricing and
+Storefront do not read this database. An operator must provision the separate
+database with the existing staging application role, apply the schema there
+and run the sandbox-only importer from the deployed image using a loopback
+connection. Do not copy data into, migrate or reseed `keycore_staging` for
+this review. Do not persist the Sandbox API key on the server.
+
 ## Offer-To-Product Mapping
 
 Kinguin ordering requires the exact Kinguin `productId` and `offerId`. The adapter therefore maintains an explicit `SupplierOfferId` to `SupplierProductId` mapping boundary.

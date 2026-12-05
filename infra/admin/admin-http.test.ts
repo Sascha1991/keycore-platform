@@ -29,6 +29,10 @@ import {
 import { AdminHttpController, type AdminHttpRequest } from "./admin-http.js";
 import type { StagingFraudDecisionPort } from "./staging-fraud-decisions.js";
 import type { StagingDelayedFulfillmentPort } from "../storefront/staging-delayed-fulfillment.js";
+import {
+  emptyKinguinReview,
+  type KinguinReviewPort,
+} from "./staging-kinguin-review.js";
 
 const hmacMaterial = [
   "http-admin-test",
@@ -46,6 +50,97 @@ const fraudReviewId = "20000000-0000-4000-8000-000000000008";
 const earlierFraudReviewId = "20000000-0000-4000-8000-000000000009";
 
 describe("AdminHttpController", () => {
+  it("keeps the Sandbox review separate and passes its catalog filters through", async () => {
+    const audit = new MemoryAudit();
+    const list = vi.fn<KinguinReviewPort["list"]>().mockResolvedValue({
+      state: "SUCCEEDED",
+      categories: ["games-plattformen-pc-steam"],
+      total: 130,
+      matched: 26,
+      items: [
+        {
+          id: "mock-product",
+          title: "Synthetic <img>",
+          platform: "WINDOWS",
+          type: "GAME",
+          categories: ["games-plattformen-pc-steam"],
+          decision: "ALLOWED",
+          offers: 2,
+          allowed: 1,
+          blocked: 1,
+          review: 0,
+          disabled: 0,
+        },
+      ],
+    });
+    const controller = fixture({ kinguinReview: { list }, reportAudit: audit });
+    const standard = await controller.handle(
+      authenticated("GET", "/admin/catalog"),
+    );
+    expect(standard.body).toContain(
+      'href="/admin/catalog?source=kinguin-sandbox"',
+    );
+    expect(list).not.toHaveBeenCalled();
+    const review = {
+      ...authenticated("GET", "/admin/catalog"),
+      query: new URLSearchParams({
+        source: "kinguin-sandbox",
+        category: "games-plattformen-pc-steam",
+        decision: "ALLOWED",
+        search: "Synthetic",
+        page: "2",
+      }),
+    };
+    const response = await controller.handle(review);
+    expect(response.statusCode).toBe(200);
+    expect(response.body).toContain("Synthetic &lt;img&gt;");
+    expect(response.body).not.toContain("Synthetic <img>");
+    expect(response.body).toContain("Spiele / PC / Steam");
+    expect(response.body).toContain("Für Deutschland geeignet");
+    expect(response.body).toContain("Nicht im Shop");
+    expect(response.body).toContain("1 geeignet · 1 gesperrt");
+    expect(response.body).toContain("Seite 2 von 2");
+    expect(list).toHaveBeenCalledWith({
+      category: "games-plattformen-pc-steam",
+      decision: "ALLOWED",
+      page: 2,
+      search: "Synthetic",
+    });
+    expect(audit.events).toContainEqual(
+      expect.objectContaining({ reasonCode: "ADMIN_KINGUIN_REVIEW_VIEWED" }),
+    );
+    const denied = await fixture({
+      kinguinReview: { list },
+      role: "SUPPORT",
+    }).handle(review);
+    expect(denied.statusCode).toBe(403);
+    expect(list).toHaveBeenCalledTimes(1);
+    expect((await fixture().handle(review)).statusCode).toBe(404);
+  });
+
+  it("does not present partial snapshots or accept an invalid review filter", async () => {
+    const list = vi
+      .fn<KinguinReviewPort["list"]>()
+      .mockResolvedValue(emptyKinguinReview("FAILED"));
+    const controller = fixture({ kinguinReview: { list } });
+    const request = authenticated("GET", "/admin/catalog");
+    const response = await controller.handle({
+      ...request,
+      query: new URLSearchParams("source=kinguin-sandbox"),
+    });
+    expect(response.statusCode).toBe(200);
+    expect(response.body).toContain("Letzter Sandbox-Import fehlgeschlagen");
+    expect(response.body).not.toContain("Sandbox-Produkte");
+    const invalid = await controller.handle({
+      ...request,
+      query: new URLSearchParams(
+        "source=kinguin-sandbox&decision=ALLOWED&decision=BLOCKED",
+      ),
+    });
+    expect(invalid.statusCode).toBe(400);
+    expect(list).toHaveBeenCalledTimes(1);
+  });
+
   it("does not accept a customer or missing admin session", async () => {
     const controller = fixture();
     await expect(
@@ -2823,6 +2918,7 @@ const fixture = (
     readonly reportAudit?: MemoryAudit;
     readonly fraudOrderMissing?: boolean;
     readonly fraudDecisions?: StagingFraudDecisionPort;
+    readonly kinguinReview?: KinguinReviewPort;
     readonly fraudHistory?: boolean;
     readonly fraudReasons?: readonly string[];
     readonly fraudResolvedAt?: Date;
@@ -3367,6 +3463,7 @@ const fixture = (
       () => new Date("2026-09-02T10:00:00.000Z"),
     ),
     options.fraudDecisions,
+    options.kinguinReview,
   );
 };
 
