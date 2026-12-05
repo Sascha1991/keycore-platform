@@ -48,6 +48,7 @@
     "fulfillment:inspect": "node --import tsx scripts/fulfillment-inspect.ts",
     "kinguin:execute-approved-key-retrieval": "node --import tsx scripts/kinguin-execute-approved-key-retrieval.ts",
     "kinguin:execute-approved-procurement": "node --import tsx scripts/kinguin-execute-approved-procurement.ts",
+    "kinguin:import-local": "node --import tsx scripts/kinguin-import-local.ts",
     "kinguin:inspect-controlled-procurement": "node --import tsx scripts/kinguin-inspect-controlled-procurement.ts",
     "kinguin:list-live-test-candidates": "node --import tsx scripts/kinguin-list-live-test-candidates.ts",
     "kinguin:prepare-live-key-retrieval": "node --import tsx scripts/kinguin-prepare-live-key-retrieval.ts",

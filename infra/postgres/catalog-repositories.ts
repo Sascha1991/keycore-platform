@@ -13,6 +13,7 @@ import {
   catalogOfferProductMappingChangedMessage,
 } from "../../packages/platform/src/catalog/synchronization.js";
 import type {
+  NormalizedSupplierProduct,
   SupplierId,
   SupplierOfferId,
   SupplierProductId,
@@ -171,6 +172,8 @@ export class PostgresCatalogSyncRepository implements CatalogSyncRepository {
         productUuid,
         input.product.product.title,
         JSON.stringify({
+          ...catalogCategoryMetadata(input.product),
+          ...supplierProductReferenceMetadata(input.product),
           platforms: input.product.product.platforms,
           productId: input.product.product.productId,
         }),
@@ -329,11 +332,15 @@ export class PostgresCatalogSyncRepository implements CatalogSyncRepository {
       existing.rows.map((row) => [row.supplier_product_id, row.product_id]),
     );
     const products = input.products.map(({ product }) => ({
-      external_product_id: product.product.productId,
       internal_id: productIds.get(product.supplierProductId) ?? randomUUID(),
       lifecycle: product.lifecycle,
+      metadata: {
+        ...catalogCategoryMetadata(product),
+        platforms: product.product.platforms,
+        productId: product.product.productId,
+      },
       platform: product.product.platforms[0] ?? "UNKNOWN",
-      platforms: product.product.platforms,
+      supplier_metadata: supplierProductReferenceMetadata(product),
       product_type: product.product.type,
       supplier_product_id: product.supplierProductId,
       title: product.product.title,
@@ -405,19 +412,14 @@ export class PostgresCatalogSyncRepository implements CatalogSyncRepository {
             id, product_type, title, platform, lifecycle, active,
             canonical_metadata_confidence, canonical_metadata
           )
-          SELECT internal_id, product_type, title, platform, lifecycle, true,
-            'LOW', jsonb_build_object(
-              'platforms', platforms,
-              'productId', external_product_id
-            )
+          SELECT internal_id, product_type, title, platform, lifecycle, true, 'LOW', metadata
           FROM jsonb_to_recordset($1::jsonb) AS source(
             internal_id uuid,
             supplier_product_id text,
-            external_product_id text,
             title text,
             product_type text,
             platform text,
-            platforms jsonb,
+            metadata jsonb,
             lifecycle text
           )
           ON CONFLICT (id)
@@ -441,19 +443,15 @@ export class PostgresCatalogSyncRepository implements CatalogSyncRepository {
             lifecycle, active, first_seen_at, last_seen_at, last_sync_run_id
           )
           SELECT $1, supplier_product_id, internal_id, title,
-            jsonb_build_object(
-              'platforms', platforms,
-              'productId', external_product_id
-            ),
-            lifecycle, true, $3, $3, $4
+            metadata || supplier_metadata, lifecycle, true, $3, $3, $4
           FROM jsonb_to_recordset($2::jsonb) AS source(
             internal_id uuid,
             supplier_product_id text,
-            external_product_id text,
             title text,
             product_type text,
             platform text,
-            platforms jsonb,
+            metadata jsonb,
+            supplier_metadata jsonb,
             lifecycle text
           )
           ON CONFLICT (supplier_id, supplier_product_id)
@@ -794,7 +792,8 @@ export class PostgresCatalogSyncRepository implements CatalogSyncRepository {
         `
           UPDATE products
           SET product_type = $2, title = $3, platform = $4,
-            lifecycle = $5, active = true, updated_at = now()
+            lifecycle = $5, active = true,
+            canonical_metadata = canonical_metadata || $6::jsonb, updated_at = now()
           WHERE id = $1
         `,
         [
@@ -803,20 +802,22 @@ export class PostgresCatalogSyncRepository implements CatalogSyncRepository {
           input.product.product.title,
           input.product.product.platforms[0] ?? "UNKNOWN",
           input.product.lifecycle,
+          JSON.stringify(catalogCategoryMetadata(input.product)),
         ],
       );
       return existingProduct.id;
     }
     const row = await this.queryOne<IdRow>(
       `
-        INSERT INTO products(product_type, title, platform)
-        VALUES ($1, $2, $3)
+        INSERT INTO products(product_type, title, platform, canonical_metadata)
+        VALUES ($1, $2, $3, $4::jsonb)
         RETURNING id
       `,
       [
         input.product.product.type,
         input.product.product.title,
         input.product.product.platforms[0] ?? "UNKNOWN",
+        JSON.stringify(catalogCategoryMetadata(input.product)),
       ],
     );
     return row.id;
@@ -852,6 +853,18 @@ export class PostgresCatalogSyncRepository implements CatalogSyncRepository {
     return row;
   }
 }
+
+const catalogCategoryMetadata = (product: NormalizedSupplierProduct) =>
+  product.catalogCategories === undefined
+    ? {}
+    : { catalogCategories: product.catalogCategories };
+
+const supplierProductReferenceMetadata = (
+  product: NormalizedSupplierProduct,
+) =>
+  product.supplierReferenceMetadata === undefined
+    ? {}
+    : { supplierReferences: product.supplierReferenceMetadata };
 
 const runFromRow = (row: SyncRunRow): CatalogSyncRun => ({
   metrics: row.metrics,

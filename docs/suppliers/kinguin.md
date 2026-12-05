@@ -63,6 +63,60 @@ Products and offers normalize into existing supplier-neutral KeyCore records. Ki
 
 Raw Kinguin payloads are not persisted as canonical models.
 
+## Local Catalog Import (ESA v2)
+
+The [official ESA integration guide](https://www.kinguin.net/dev-portal/esa-guide)
+recommends `GET /api/v2/products` for the initial import. The local importer
+uses the default projection, ascending `kinguinId` sorting and the v2
+`_embedded.products` and `page` envelope. It uses the offers in each product
+record rather than making one request per product. The older compatibility and
+order tools are unchanged.
+
+1. Generate a **sandbox** store API key in Kinguin's sandbox dashboard. Make it
+   available to the command as `KINGUIN_SANDBOX_API_KEY` through your local
+   secret configuration, not in command arguments, chat, logs or Git. There is
+   no fallback to a production key or a production API host.
+2. Run `npm run kinguin:import-local -- probe` to validate authentication and
+   read one small page. This only prints counts and does not connect to a
+   database.
+3. Use a separate local PostgreSQL database named `keycore_kinguin_import`.
+   Apply the existing migrations to that database. The import command requires
+   `KEYCORE_KINGUIN_IMPORT_DATABASE_URL` targeting that name at a loopback IP,
+   with no query overrides. It never uses the regular shop database setting.
+4. Run `npm run kinguin:import-local -- import`. The output summarizes pages,
+   products, offers, region decisions and category counts. Offers are recorded
+   with their actual text-key stock and EUR cost. Both supplier product IDs are
+   kept internally. No orders, key retrieval, WooCommerce publication, images,
+   or customer-facing sale prices are created.
+
+The import reuses the PostgreSQL catalog sync and Germany policy. It stops
+on inconsistent pagination, duplicate product identifiers, or a zero-result
+full snapshot instead of reconciling missing rows against an incomplete
+catalog. If sandbox `offersCount` undercounts the unique inline offers,
+the import accepts them only when their quantities reconcile to `totalQty`.
+Pages already saved are kept on failure and can be replayed; a
+failed run does not deactivate absent catalog entries or advance its
+checkpoint. The sandbox region reference (`GET /v1/regions`) confirms IDs
+`2` (Europe), `27` (European Union), `42` (European Union + UK), `3`
+(Region Free / Global) and `13` (Germany) as positive coverage for Germany.
+Missing or inconsistent region evidence stays `REVIEW_REQUIRED`, including
+unmapped regions such as `Other` and `Rest of the world`. An explicit DE
+exclusion or ID `23` (EU without Germany) blocks the offer, as do VPN and
+foreign-account requirements. Product titles never establish compatibility.
+
+Category hints use the existing WooCommerce slugs: known ESA tags `base`,
+`dlc`, `software` and `prepaid` distinguish major product families. Exact
+platform labels, supported genres and the pre-order flag add more specific
+categories. Sandbox responses may leave tags and genres empty and set the
+platform to `Other`. Recognizable titles can supply conservative category
+hints for supported game-key platforms, DLC, software, gift cards and
+subscriptions. A prepaid tag alone does not distinguish a gift card from
+a subscription code. Ambiguous formats stay unclassified; genres are never
+inferred from the title.
+The decisions are stored as metadata for a later approved storefront
+projection; importing an offer does not make it saleable. Incremental refresh,
+webhooks, pricing and publication must be verified separately before rollout.
+
 ## Offer-To-Product Mapping
 
 Kinguin ordering requires the exact Kinguin `productId` and `offerId`. The adapter therefore maintains an explicit `SupplierOfferId` to `SupplierProductId` mapping boundary.

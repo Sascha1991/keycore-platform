@@ -66,6 +66,10 @@ export interface NormalizedSupplierProduct {
   readonly product: ProductSummary;
   readonly lifecycle: Availability;
   readonly changedAt: Date;
+  readonly catalogCategories?: readonly string[];
+  readonly supplierReferenceMetadata?: Readonly<
+    Record<string, string | number | boolean | null>
+  >;
 }
 
 export interface NormalizedSupplierOffer {

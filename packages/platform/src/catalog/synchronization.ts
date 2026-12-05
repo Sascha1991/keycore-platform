@@ -125,9 +125,19 @@ export interface CatalogAuditPort {
   record(event: CatalogAuditEvent): Promise<void>;
 }
 
+export type CatalogSyncSource = Pick<
+  SupplierPort,
+  "identity" | "listCatalog" | "listCatalogDelta"
+> & {
+  readonly capabilities: Pick<
+    SupplierPort["capabilities"],
+    "supportsDeltaCatalog"
+  >;
+};
+
 export interface CatalogOfferDiscoveryPort {
   listOffersForProduct(input: {
-    readonly supplier: SupplierPort;
+    readonly supplier: CatalogSyncSource;
     readonly product: NormalizedSupplierProduct;
   }): Promise<readonly NormalizedSupplierOffer[]>;
 }
@@ -222,7 +232,9 @@ export class CatalogSyncService {
     this.incrementalOverlapMs = options.incrementalOverlapMs ?? 300_000;
   }
 
-  public async runFullSync(supplier: SupplierPort): Promise<CatalogSyncResult> {
+  public async runFullSync(
+    supplier: CatalogSyncSource,
+  ): Promise<CatalogSyncResult> {
     return this.runPagedSync({
       fetchPage: (page) => supplier.listCatalog(page),
       mode: "FULL",
@@ -231,7 +243,7 @@ export class CatalogSyncService {
   }
 
   public async runIncrementalSync(
-    supplier: SupplierPort,
+    supplier: CatalogSyncSource,
   ): Promise<CatalogSyncResult> {
     if (
       !supplier.capabilities.supportsDeltaCatalog ||
@@ -313,7 +325,7 @@ export class CatalogSyncService {
   }
 
   private async runPagedSync(input: {
-    readonly supplier: SupplierPort;
+    readonly supplier: CatalogSyncSource;
     readonly mode: "FULL" | "INCREMENTAL";
     readonly fetchPage: (
       page: PageRequest,
@@ -425,7 +437,7 @@ export class CatalogSyncService {
   }
 
   private async preparePage(
-    supplier: SupplierPort,
+    supplier: CatalogSyncSource,
     products: readonly NormalizedSupplierProduct[],
   ): Promise<readonly CatalogSyncPageProduct[]> {
     const productIdentities = new Set<string>();
