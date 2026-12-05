@@ -6,6 +6,7 @@ import type {
 } from "../admin/staging-kinguin-review.js";
 import {
   kinguinPreviewLimit,
+  kinguinPreviewId,
   projectStagingKinguinPreview,
 } from "./staging-kinguin-preview.js";
 
@@ -76,6 +77,7 @@ describe("Staging Kinguin preview projection", () => {
     );
     expect(preview?.facets).toHaveLength(3);
     expect(preview?.products[0]).toEqual({
+      previewId: kinguinPreviewId(row.id),
       title: row.title,
       tags: row.categories,
       verification: "VERIFIED",

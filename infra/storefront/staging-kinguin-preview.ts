@@ -1,8 +1,10 @@
+import { createHash } from "node:crypto";
 import {
   kinguinReviewCategoryLabel,
   kinguinReviewUnclassified,
   type KinguinReviewPage,
 } from "../admin/staging-kinguin-review.js";
+import { type KinguinSandboxMedia } from "../suppliers/kinguin/kinguin-sandbox-media.js";
 
 export const kinguinPreviewLimit = 500;
 
@@ -13,7 +15,8 @@ interface PreviewFacet {
   readonly count: number;
 }
 
-interface PreviewProduct {
+export interface PreviewProduct {
+  readonly previewId: string;
   readonly title: string;
   readonly tags: readonly string[];
   readonly verification: "VERIFIED" | "TITLE_HINT";
@@ -23,6 +26,26 @@ export interface StagingKinguinPreview {
   readonly products: readonly PreviewProduct[];
   readonly facets: readonly PreviewFacet[];
 }
+
+export interface StagingKinguinPreviewDetail {
+  readonly product: PreviewProduct;
+  readonly facets: readonly PreviewFacet[];
+  readonly media: KinguinSandboxMedia;
+}
+
+export interface StagingKinguinPreviewReader {
+  storefrontPreview(): Promise<StagingKinguinPreview | null>;
+  storefrontThumbnails(): Promise<
+    | (StagingKinguinPreview & {
+        readonly thumbnails: Readonly<Record<string, string>>;
+      })
+    | null
+  >;
+  storefrontProduct(id: string): Promise<StagingKinguinPreviewDetail | null>;
+}
+
+export const kinguinPreviewId = (id: string): string =>
+  createHash("sha256").update(id).digest("hex").slice(0, 24);
 
 export const projectStagingKinguinPreview = (
   page: KinguinReviewPage,
@@ -64,6 +87,7 @@ export const projectStagingKinguinPreview = (
       });
     }
     products.push({
+      previewId: kinguinPreviewId(row.id),
       tags,
       title: row.title,
       verification: row.decision === "ALLOWED" ? "VERIFIED" : "TITLE_HINT",

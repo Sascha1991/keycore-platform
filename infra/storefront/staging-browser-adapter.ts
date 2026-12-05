@@ -23,7 +23,7 @@ import {
   type SupportCaseService,
 } from "../../packages/platform/src/contracts.js";
 import { publishableStagingCatalog } from "./staging-catalog.js";
-import type { StagingKinguinPreview } from "./staging-kinguin-preview.js";
+import type { StagingKinguinPreviewReader } from "./staging-kinguin-preview.js";
 import {
   type StagingCheckoutPort,
   type StagingPaymentOutcome,
@@ -64,7 +64,7 @@ export interface StagingStorefrontBridgeOptions {
   readonly guestOrderClaim: StagingGuestOrderClaimPort;
   readonly promotions?: Pick<PromotionRepository, "quote">;
   readonly storefrontAvailable?: () => Promise<boolean>;
-  readonly kinguinPreview?: () => Promise<StagingKinguinPreview | null>;
+  readonly kinguinPreview?: StagingKinguinPreviewReader;
   readonly supportService?: SupportCaseService;
   readonly sendSupportConfirmation?: (
     recipient: CustomerId,
@@ -170,17 +170,39 @@ export class StagingStorefrontBridge {
       return respond(503, { code: "STOREFRONT_MAINTENANCE", status: "ERROR" });
     }
 
+    const previewPath = "/v1/kinguin-sandbox-preview";
     if (
       request.method === "GET" &&
-      request.path === "/v1/kinguin-sandbox-preview"
+      (request.path === previewPath ||
+        request.path.startsWith(previewPath + "/"))
     ) {
-      const preview = await this.options.kinguinPreview?.();
-      return preview
-        ? respond(200, { status: "OK", ...preview })
-        : respond(503, {
+      const preview = this.options.kinguinPreview;
+      if (
+        request.path === previewPath ||
+        request.path === previewPath + "/menu"
+      ) {
+        const menu = request.path.endsWith("/menu");
+        const data = await (menu
+          ? preview?.storefrontPreview()
+          : preview?.storefrontThumbnails());
+        if (!data)
+          return respond(503, {
             code: "KINGUIN_PREVIEW_UNAVAILABLE",
             status: "ERROR",
           });
+        return respond(200, {
+          status: "OK",
+          ...(menu ? { facets: data.facets } : data),
+        });
+      }
+
+      const id = request.path.slice(previewPath.length + 1);
+      const detail = /^[a-f0-9]{24}$/u.test(id)
+        ? await preview?.storefrontProduct(id)
+        : null;
+      return detail
+        ? respond(200, { status: "OK", ...detail })
+        : respond(404, unavailable());
     }
 
     if (request.method === "POST" && request.path === "/v1/promotions/quote") {

@@ -24,10 +24,18 @@ final class Bridge_Client implements Bridge
     }
 
     /** @return array<string, mixed>|null */
-    public function kinguin_sandbox_preview(): ?array
+    public function kinguin_sandbox_preview(?string $product = null): ?array
+    {
+        if ('staging' !== wp_get_environment_type() || (null !== $product && 1 !== preg_match('/^[a-f0-9]{24}$/D', $product))) {
+            return null;
+        }
+        return $this->request('GET', '/v1/kinguin-sandbox-preview' . (null === $product ? '' : '/' . $product), timeout: 8);
+    }
+
+    public function kinguin_sandbox_menu(): ?array
     {
         return 'staging' === wp_get_environment_type()
-            ? $this->request('GET', '/v1/kinguin-sandbox-preview', timeout: 8)
+            ? $this->request('GET', '/v1/kinguin-sandbox-preview/menu', timeout: 2)
             : null;
     }
 

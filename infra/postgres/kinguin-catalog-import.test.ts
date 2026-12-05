@@ -322,6 +322,34 @@ describe.skipIf(!databaseUrl)(
             slug: "games-plattformen-pc-steam",
           }),
         );
+        const screenshot = "https://cdns.kinguin.net/testing/fixture.webp";
+        await db.query(
+          `UPDATE supplier_products SET raw_metadata = raw_metadata || $1::jsonb
+            WHERE supplier_product_id = 'synthetic-catalog-53'`,
+          [
+            JSON.stringify({
+              sandboxDisplay: {
+                description: "Synthetic description",
+                gallery: [screenshot],
+              },
+            }),
+          ],
+        );
+        const thumbnails = await review.storefrontThumbnails();
+        const mediaId = Object.entries(thumbnails?.thumbnails ?? {}).find(
+          ([, image]) => image === screenshot,
+        )?.[0];
+        expect(mediaId).toBeDefined();
+        expect(await review.storefrontProduct(mediaId ?? "")).toMatchObject({
+          product: { verification: "TITLE_HINT" },
+          media: {
+            description: "Synthetic description",
+            gallery: [screenshot],
+          },
+        });
+        expect(
+          await review.storefrontProduct("000000000000000000000000"),
+        ).toBeNull();
         expect(
           await review.list({
             ...filters,

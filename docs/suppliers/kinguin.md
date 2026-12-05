@@ -133,11 +133,12 @@ Only a completed full snapshot is shown; a running or failed latest import
 does not expose partially refreshed rows.
 
 The Staging Admin connects read-only to the sibling PostgreSQL database
-`keycore_kinguin_import`. The staging shop's **Produkte → Kinguin-Vorschau ·
-Staging** menu entry shows the same Germany selection (verified rows and
-EU/Global title hints) from that database. Only the authenticated internal
-Staging bridge can read the preview. It contains names and category/platform
-filters, but no prices, stock, offer IDs, or purchase links. A missing,
+`keycore_kinguin_import`. The normal staging **Produkte** menu links directly
+to the Kinguin categories and platforms for the same Germany selection
+(verified rows and EU/Global title hints). Product cards and details show
+available supplier images and descriptions, not prices, stock, offer IDs
+or purchase links. Only the authenticated internal Staging bridge can
+read those views. A missing,
 incomplete or oversized snapshot fails closed instead of showing partial
 results. The ordinary WooCommerce catalog, checkout and pricing do not use
 this preview, and it has no production entry point.
@@ -147,6 +148,18 @@ database with the existing staging application role, apply the schema there
 and run the sandbox-only importer from the deployed image using a loopback
 connection. Do not copy data into, migrate or reseed `keycore_staging` for
 this review. Do not persist the Sandbox API key on the server.
+
+On hosted Staging, `scripts/kinguin-enrich-staging-preview.ts` enriches the
+existing Germany selection independently from import. Run it from the
+deployed staging image with the sibling database on loopback and with
+`KEYCORE_ENV=STAGING`. Supply the database password and Sandbox API key on
+standard input, one per line, through the protected operator workflow.
+This only updates the `sandboxDisplay` metadata on the matching sandbox
+products in one transaction. It does not reimport the catalog, change
+eligibility, create WooCommerce products or contact the live supplier API.
+Images are limited to Kinguin's HTTPS image hosts and descriptions are
+rendered as text. After a later full sandbox refresh, rerun the enrichment
+for the refreshed selection.
 
 ## Offer-To-Product Mapping
 

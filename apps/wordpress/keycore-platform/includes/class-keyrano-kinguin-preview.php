@@ -7,6 +7,7 @@ namespace KeyRaNo\Storefront;
 final class Kinguin_Preview
 {
     private const QUERY = 'keyrano_kinguin_preview';
+    private const PRODUCT = 'keyrano_kinguin_product';
 
     public function __construct(private readonly Bridge_Client $bridge) {}
 
@@ -18,9 +19,10 @@ final class Kinguin_Preview
             && ! is_admin();
     }
 
-    public static function url(string $slug = 'all'): string
+    public static function url(string $slug = 'all', ?string $product = null): string
     {
-        return add_query_arg(self::QUERY, $slug, home_url('/'));
+        $url = add_query_arg(self::QUERY, $slug, home_url('/'));
+        return null === $product ? $url : add_query_arg(self::PRODUCT, $product, $url);
     }
 
     public static function groups(): array
@@ -31,6 +33,14 @@ final class Kinguin_Preview
         ];
     }
 
+    public static function menu_facets(): array
+    {
+        $payload = (new Bridge_Client())->kinguin_sandbox_menu();
+        return 200 === ($payload['_httpStatus'] ?? null) && 'OK' === ($payload['status'] ?? null)
+            ? (self::facets($payload['facets'] ?? null) ?? [])
+            : [];
+    }
+
     public function maybe_render(): void
     {
         if (! self::requested()) {
@@ -38,14 +48,21 @@ final class Kinguin_Preview
         }
 
         $filter = $_GET[self::QUERY];
-        $valid = is_string($filter) && 1 === preg_match('/^[a-z0-9][a-z0-9-]{0,95}$/D', $filter);
-        $view = $valid ? self::view($this->bridge->kinguin_sandbox_preview(), $filter) : null;
-        status_header(! $valid ? 404 : ($view['status'] ?? 503));
+        $requested_id = $_GET[self::PRODUCT] ?? null;
+        $valid = is_string($filter) && 1 === preg_match('/^[a-z0-9][a-z0-9-]{0,95}$/D', $filter)
+            && (null === $requested_id || self::valid_product_id($requested_id));
+        $payload = $valid ? $this->bridge->kinguin_sandbox_preview($requested_id) : null;
+        $view = $valid && null === $requested_id ? self::view($payload, $filter) : null;
+        $detail = $valid && null !== $requested_id ? self::detail($payload, $requested_id) : null;
+        $not_found = ! $valid || 404 === ($payload['_httpStatus'] ?? null) || 404 === ($view['status'] ?? null);
+        status_header($not_found ? 404 : ($view['status'] ?? (null !== $detail ? 200 : 503)));
         nocache_headers();
         header('X-Robots-Tag: noindex, nofollow, noarchive');
 
         if ('HEAD' !== ($_SERVER['REQUEST_METHOD'] ?? 'GET')) {
-            add_filter('pre_get_document_title', static fn (): string => 'Kinguin-Vorschau – KeyRaNo');
+            add_filter('pre_get_document_title', static fn (): string =>
+                esc_html(($detail['product']['title'] ?? 'Kinguin Sandbox') . ' | KeyRaNo')
+            );
             require dirname(__DIR__) . '/templates/kinguin-preview.php';
         }
         exit;
@@ -57,13 +74,76 @@ final class Kinguin_Preview
             200 !== ($payload['_httpStatus'] ?? null) ||
             'OK' !== ($payload['status'] ?? null) ||
             ! is_array($payload['products'] ?? null) ||
-            ! is_array($payload['facets'] ?? null)
+            null === ($facets = self::facets($payload['facets'] ?? null))
         ) {
             return null;
         }
 
+        $products = [];
+        $thumbnails = is_array($payload['thumbnails'] ?? null) ? $payload['thumbnails'] : [];
+        foreach ($payload['products'] as $entry) {
+            if (! self::valid_product($entry)) {
+                return null;
+            }
+            if ('all' === $filter || in_array($filter, $entry['tags'], true)) {
+                $entry['thumbnail'] = self::image_url($thumbnails[$entry['previewId']] ?? null);
+                $products[] = $entry;
+            }
+        }
+
+        return [
+            'status' => 'all' === $filter || isset($facets[$filter]) ? 200 : 404,
+            'facets' => $facets,
+            'filter' => $filter,
+            'products' => $products,
+            'total' => count($payload['products']),
+        ];
+    }
+
+    public static function detail(?array $payload, string $requested_id): ?array
+    {
+        if (
+            200 !== ($payload['_httpStatus'] ?? null) ||
+            'OK' !== ($payload['status'] ?? null) ||
+            ! self::valid_product($payload['product'] ?? null) ||
+            $payload['product']['previewId'] !== $requested_id ||
+            ! is_array($payload['media'] ?? null) ||
+            null === ($facets = self::facets($payload['facets'] ?? null))
+        ) {
+            return null;
+        }
+        $media = $payload['media'];
+        $gallery = is_array($media['gallery'] ?? null)
+            ? array_values(array_filter(array_map([self::class, 'image_url'], $media['gallery'])))
+            : [];
+        $description = is_string($media['description'] ?? null) ? $media['description'] : '';
+        $description = preg_replace('/<\s*(?:br\b[^>]*|\/(?:p|li|div|h[1-6]))\s*>/i', "\n\n", $description) ?? '';
+        $description = trim(html_entity_decode(wp_strip_all_tags($description), ENT_QUOTES | ENT_HTML5, 'UTF-8'));
+        $date = is_string($media['releaseDate'] ?? null) && 1 === preg_match('/^\d{4}-\d{2}-\d{2}$/D', $media['releaseDate'])
+            ? strtotime($media['releaseDate'] . 'T12:00:00Z')
+            : false;
+        return [
+            'product' => $payload['product'],
+            'facets' => $facets,
+            'image' => self::image_url($media['cover'] ?? null) ?? ($gallery[0] ?? self::image_url($media['thumbnail'] ?? null)),
+            'gallery' => $gallery,
+            'description' => $description,
+            'facts' => array_filter([
+                __('Entwickler', 'keycore-platform') => self::label_list($media['developers'] ?? null),
+                __('Publisher', 'keycore-platform') => self::label_list($media['publishers'] ?? null),
+                __('Sprachen', 'keycore-platform') => self::label_list($media['languages'] ?? null),
+                __('Erscheinungsdatum', 'keycore-platform') => false === $date ? '' : wp_date('d.m.Y', $date),
+            ]),
+        ];
+    }
+
+    private static function facets(mixed $value): ?array
+    {
+        if (! is_array($value)) {
+            return null;
+        }
         $facets = [];
-        foreach ($payload['facets'] as $entry) {
+        foreach ($value as $entry) {
             if (
                 ! is_array($entry) ||
                 ! is_string($entry['slug'] ?? null) ||
@@ -78,27 +158,37 @@ final class Kinguin_Preview
             $facets[$entry['slug']] = $entry;
         }
 
-        $products = [];
-        foreach ($payload['products'] as $entry) {
-            if (
-                ! is_array($entry) ||
-                ! is_string($entry['title'] ?? null) ||
-                ! in_array($entry['verification'] ?? null, ['VERIFIED', 'TITLE_HINT'], true) ||
-                ! is_array($entry['tags'] ?? null)
-            ) {
-                return null;
-            }
-            if ('all' === $filter || in_array($filter, $entry['tags'], true)) {
-                $products[] = $entry;
-            }
-        }
+        return $facets;
+    }
 
-        return [
-            'status' => 'all' === $filter || isset($facets[$filter]) ? 200 : 404,
-            'facets' => $facets,
-            'filter' => $filter,
-            'products' => $products,
-            'total' => count($payload['products']),
-        ];
+    private static function valid_product_id(mixed $value): bool
+    {
+        return is_string($value) && 1 === preg_match('/^[a-f0-9]{24}$/D', $value);
+    }
+
+    private static function valid_product(mixed $value): bool
+    {
+        return is_array($value) && is_string($value['title'] ?? null)
+            && self::valid_product_id($value['previewId'] ?? null) && is_array($value['tags'] ?? null)
+            && in_array($value['verification'] ?? null, ['VERIFIED', 'TITLE_HINT'], true);
+    }
+
+    private static function image_url(mixed $value): ?string
+    {
+        if (! is_string($value) || strlen($value) > 700) {
+            return null;
+        }
+        $parts = parse_url($value);
+        return is_array($parts) && 'https' === ($parts['scheme'] ?? null)
+            && in_array($parts['host'] ?? null, ['cdns.kinguin.net', 'static.kinguin.net'], true)
+            && 1 === preg_match('/\.(?:png|jpe?g|webp|avif)$/iD', $parts['path'] ?? '')
+            && ! isset($parts['port']) && ! isset($parts['user']) && ! isset($parts['pass'])
+            && ! isset($parts['fragment']) && ! isset($parts['query'])
+            ? $value : null;
+    }
+
+    private static function label_list(mixed $value): string
+    {
+        return is_array($value) ? implode(', ', array_filter($value, 'is_string')) : '';
     }
 }

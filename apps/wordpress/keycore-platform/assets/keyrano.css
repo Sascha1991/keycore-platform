@@ -848,6 +848,7 @@ footer:has(.keyrano-footer-columns) figure img { height: auto; max-width: min(10
 .keyrano-site-header .keyrano-product-menu a { box-sizing: border-box; justify-content: start; width: 100%; }
 .keyrano-site-header .keyrano-product-menu a:hover { background: #efe7fc; border-color: transparent; }
 .keyrano-preview-menu-group { background: #edf0f7; color: #363b4d; font-size: 13px; font-weight: 700; padding: 8px 12px; }
+.keyrano-preview-menu-count { color: #565d73; font-size: 13px; font-variant-numeric: tabular-nums; margin-inline-start: auto; }
 
 .keyrano-preview-page { background: #f7f8fb; color: #20232e; }
 .keyrano-preview-page .wp-site-blocks { padding-block-start: 0; }
@@ -878,18 +879,43 @@ footer:has(.keyrano-footer-columns) figure img { height: auto; max-width: min(10
 }
 .keyrano-preview__layout nav a:hover, .keyrano-preview__layout nav a[aria-current="page"] { background: #e9e9f4; color: #402577; }
 .keyrano-preview__layout nav a span { color: #585f72; font-variant-numeric: tabular-nums; }
-.keyrano-preview__results { border-block-start: 1px solid #dce1ea; }
+.keyrano-preview__results {
+  display: grid;
+  gap: 14px;
+  grid-template-columns: repeat(auto-fill, minmax(min(224px, 100%), 1fr));
+}
 .keyrano-preview__results li {
-  align-items: baseline;
+  align-items: start;
   background: #fff;
-  border-block-end: 1px solid #dce1ea;
-  display: flex;
-  flex-wrap: wrap;
+  border: 1px solid #dce1ea;
+  border-radius: 7px;
+  display: grid;
   font-size: 15px;
-  gap: 6px 16px;
-  justify-content: space-between;
+  grid-template-rows: 1fr auto;
+  min-width: 0;
   overflow-wrap: anywhere;
-  padding: 10px 12px;
+}
+.keyrano-preview__product-link { color: #20232e; display: block; min-width: 0; text-decoration: none; }
+.keyrano-preview__product-link:hover strong { text-decoration: underline; }
+.keyrano-preview__product-link strong { display: block; padding: 10px 12px; }
+.keyrano-preview__product-image, .keyrano-preview__cover {
+  aspect-ratio: 16 / 9;
+  background: #202330;
+  display: grid;
+  gap: 4px;
+  overflow: hidden;
+  place-items: center;
+  position: relative;
+}
+.keyrano-preview__product-image { border-radius: 6px 6px 0 0; }
+.keyrano-preview__cover { border-radius: 7px; }
+.keyrano-preview__product-image img, .keyrano-preview__cover img, .keyrano-preview__gallery img { display: block; height: 100%; object-fit: contain; width: 100%; }
+.keyrano-preview__product-image.is-fallback img, .keyrano-preview__cover.is-fallback img { width: 52%; }
+.keyrano-preview__product-image small, .keyrano-preview__cover small {
+  color: #fff;
+  inset: auto 0 5px;
+  position: absolute;
+  text-align: center;
 }
 .keyrano-preview__badge {
   background: #fcf1d8;
@@ -899,9 +925,21 @@ footer:has(.keyrano-footer-columns) figure img { height: auto; max-width: min(10
   font-weight: 600;
   padding: 3px 7px;
 }
+.keyrano-preview__results .keyrano-preview__badge { justify-self: start; margin: 0 12px 12px; }
 .keyrano-preview__badge.is-confirmed { background: #dff3ea; color: #15583f; }
+.keyrano-preview__crumbs { margin-block: 10px; }
+.keyrano-preview__detail { display: grid; gap: 24px; grid-template-columns: minmax(0, 3fr) minmax(220px, 2fr); }
+.keyrano-preview__facts { min-width: 0; overflow-wrap: anywhere; }
+.keyrano-preview__facts dl { margin: 16px 0 0; }
+.keyrano-preview__facts dl div { border-block-start: 1px solid #dce1ea; display: grid; gap: 8px; grid-template-columns: minmax(110px, 1fr) 2fr; padding: 9px 0; }
+.keyrano-preview__facts dt { font-weight: 650; }
+.keyrano-preview__facts dd { margin: 0; }
+.keyrano-preview__gallery, .keyrano-preview__product-tags { display: flex; flex-wrap: wrap; gap: 8px; list-style: none; margin: 12px 0 0; padding: 0; }
+.keyrano-preview__gallery a { aspect-ratio: 16 / 9; background: #202330; border-radius: 5px; display: block; overflow: hidden; width: 100px; }
+.keyrano-preview__product-tags a { background: #e9e9f4; border-radius: 5px; color: #3b2469; display: block; font-size: 14px; padding: 4px 8px; }
+.keyrano-preview__description { margin-block-start: 28px; max-width: 86ch; overflow-wrap: anywhere; }
 @media (max-width: 720px) {
-  .keyrano-preview__layout { grid-template-columns: minmax(0, 1fr); }
+  .keyrano-preview__layout, .keyrano-preview__detail { grid-template-columns: minmax(0, 1fr); }
   .keyrano-preview__layout nav { border-block-end: 1px solid #dce1ea; border-inline-end: 0; padding: 0 0 12px; }
   .keyrano-preview__layout nav ul { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr)); gap: 4px; }
 }
