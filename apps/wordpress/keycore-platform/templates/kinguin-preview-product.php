@@ -41,11 +41,17 @@ $back = is_string($filter ?? null) ? $filter : 'all';
                 <?php endforeach; ?>
             </ul>
         <?php endif; ?>
-        <?php if ([] !== $detail['facts']) : ?>
+        <?php if ([] !== $detail['facts'] || null !== $detail['release_date']) : ?>
             <dl>
                 <?php foreach ($detail['facts'] as $label => $value) : ?>
                     <div><dt><?php echo esc_html($label); ?></dt><dd><?php echo esc_html($value); ?></dd></div>
                 <?php endforeach; ?>
+                <?php if (null !== $detail['release_date']) : ?>
+                    <div class="keyrano-preview__release-date">
+                        <dt><?php esc_html_e('Erscheinungsdatum', 'keycore-platform'); ?></dt>
+                        <dd><time datetime="<?php echo esc_attr($detail['release_date']['iso']); ?>"><?php echo esc_html($detail['release_date']['label']); ?></time></dd>
+                    </div>
+                <?php endif; ?>
             </dl>
         <?php endif; ?>
     </section>
@@ -53,7 +59,7 @@ $back = is_string($filter ?? null) ? $filter : 'all';
 <section class="keyrano-preview__description">
     <h2><?php esc_html_e('Beschreibung', 'keycore-platform'); ?></h2>
     <?php if ('' === $detail['description']) : ?>
-        <p><?php esc_html_e('Für diesen Artikel liegt keine Beschreibung vor.', 'keycore-platform'); ?></p>
+        <p><?php esc_html_e('Für diesen Artikel liegt noch keine deutsche Beschreibung vor.', 'keycore-platform'); ?></p>
     <?php else : ?>
         <?php echo wpautop(esc_html($detail['description'])); ?>
     <?php endif; ?>

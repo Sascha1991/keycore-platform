@@ -330,6 +330,11 @@ describe.skipIf(!databaseUrl)(
             JSON.stringify({
               sandboxDisplay: {
                 description: "Synthetic description",
+                german: {
+                  sourceHash: "0".repeat(64),
+                  description: "Synthetische Beschreibung",
+                  languages: ["Englisch"],
+                },
                 gallery: [screenshot],
               },
             }),
@@ -343,7 +348,9 @@ describe.skipIf(!databaseUrl)(
         expect(await review.storefrontProduct(mediaId ?? "")).toMatchObject({
           product: { verification: "TITLE_HINT" },
           media: {
-            description: "Synthetic description",
+            description: "Synthetische Beschreibung",
+            languages: ["Englisch"],
+            translated: true,
             gallery: [screenshot],
           },
         });

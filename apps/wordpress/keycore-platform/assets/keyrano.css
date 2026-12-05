@@ -931,9 +931,11 @@ footer:has(.keyrano-footer-columns) figure img { height: auto; max-width: min(10
 .keyrano-preview__detail { display: grid; gap: 24px; grid-template-columns: minmax(0, 3fr) minmax(220px, 2fr); }
 .keyrano-preview__facts { min-width: 0; overflow-wrap: anywhere; }
 .keyrano-preview__facts dl { margin: 16px 0 0; }
-.keyrano-preview__facts dl div { border-block-start: 1px solid #dce1ea; display: grid; gap: 8px; grid-template-columns: minmax(110px, 1fr) 2fr; padding: 9px 0; }
-.keyrano-preview__facts dt { font-weight: 650; }
-.keyrano-preview__facts dd { margin: 0; }
+.keyrano-preview__facts dl div { border-block-start: 1px solid #dce1ea; display: grid; gap: 10px; grid-template-columns: minmax(124px, 42%) minmax(0, 1fr); padding: 9px 0; }
+.keyrano-preview__facts dt { font-size: 13px; font-weight: 650; overflow-wrap: normal; }
+.keyrano-preview__facts dd { font-size: 14px; margin: 0; }
+.keyrano-preview__release-date time { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.keyrano-preview__translation-credit { background: #f7f8fb; color: #565d73; font-size: 13px; margin: 0; padding: 10px 16px; text-align: center; }
 .keyrano-preview__gallery, .keyrano-preview__product-tags { display: flex; flex-wrap: wrap; gap: 8px; list-style: none; margin: 12px 0 0; padding: 0; }
 .keyrano-preview__gallery a { aspect-ratio: 16 / 9; background: #202330; border-radius: 5px; display: block; overflow: hidden; width: 100px; }
 .keyrano-preview__product-tags a { background: #e9e9f4; border-radius: 5px; color: #3b2469; display: block; font-size: 14px; padding: 4px 8px; }
@@ -942,6 +944,9 @@ footer:has(.keyrano-footer-columns) figure img { height: auto; max-width: min(10
   .keyrano-preview__layout, .keyrano-preview__detail { grid-template-columns: minmax(0, 1fr); }
   .keyrano-preview__layout nav { border-block-end: 1px solid #dce1ea; border-inline-end: 0; padding: 0 0 12px; }
   .keyrano-preview__layout nav ul { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr)); gap: 4px; }
+}
+@media (max-width: 420px) {
+  .keyrano-preview__facts dl div { gap: 3px; grid-template-columns: minmax(0, 1fr); }
 }
 
 .keyrano-market-banner {

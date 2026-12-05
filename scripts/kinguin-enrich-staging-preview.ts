@@ -6,14 +6,30 @@ import {
 import { PostgresStagingKinguinReview } from "../infra/postgres/staging-kinguin-review.js";
 import { createKinguinSandboxCatalogClient } from "../infra/suppliers/kinguin/kinguin-catalog-v2.js";
 import { localKinguinDatabaseUrl } from "../infra/suppliers/kinguin/kinguin-local-import.js";
-import { readKinguinSandboxMedia } from "../infra/suppliers/kinguin/kinguin-sandbox-media.js";
+import {
+  deeplGermanTranslator,
+  localizeKinguinSandboxMedia,
+} from "../infra/suppliers/kinguin/kinguin-sandbox-german.js";
+import {
+  parseKinguinSandboxMedia,
+  readKinguinSandboxMedia,
+} from "../infra/suppliers/kinguin/kinguin-sandbox-media.js";
 import { projectStagingKinguinPreview } from "../infra/storefront/staging-kinguin-preview.js";
 
 const enrich = async (): Promise<void> => {
   if (process.env.KEYCORE_ENV !== "STAGING")
     throw new Error("STAGING_REQUIRED");
-  const [password, key] = readFileSync(0, "utf8").split(/\r?\n/u);
-  if (!password || !key || key.length > 256) throw new Error("INPUT_REQUIRED");
+  const command = process.argv[2] ?? "refresh";
+  if (command !== "refresh" && command !== "translate-existing")
+    throw new Error("STAGING_KINGUIN_MEDIA_INVALID_COMMAND");
+  const [password, firstKey, secondKey] = readFileSync(0, "utf8").split(
+    /\r?\n/u,
+  );
+  if (!password || !firstKey || firstKey.length > 256)
+    throw new Error("INPUT_REQUIRED");
+  const translate = deeplGermanTranslator(
+    command === "refresh" ? (secondKey ?? "") : firstKey,
+  );
 
   const url = new URL(
     "postgresql://keycore_staging@127.0.0.1:5432/keycore_kinguin_import",
@@ -39,9 +55,33 @@ const enrich = async (): Promise<void> => {
       ).germanySnapshot();
       if (!projectStagingKinguinPreview(snapshot) || !snapshot.items.length)
         throw new Error("COMPLETE_GERMANY_SNAPSHOT_REQUIRED");
-      const media = await readKinguinSandboxMedia(
-        createKinguinSandboxCatalogClient(key),
-        snapshot.items.map((row) => row.id),
+      const ids = snapshot.items.map((row) => row.id);
+      const saved = await connection.query<{ id: string; media: unknown }>(
+        `SELECT sp.supplier_product_id AS id, sp.raw_metadata -> 'sandboxDisplay' AS media
+          FROM supplier_products sp JOIN suppliers s ON s.id = sp.supplier_id
+          WHERE s.supplier_code = 'kinguin' AND sp.active AND sp.supplier_product_id = ANY($1::text[])
+            AND jsonb_typeof(sp.raw_metadata -> 'sandboxDisplay') = 'object'`,
+        [ids],
+      );
+      const previous = new Map(
+        saved.rows.map(({ id, media }) => [
+          id,
+          parseKinguinSandboxMedia(media),
+        ]),
+      );
+      if (command === "translate-existing" && previous.size !== ids.length)
+        throw new Error("STAGING_KINGUIN_EXISTING_MEDIA_INCOMPLETE");
+      const source =
+        command === "translate-existing"
+          ? previous
+          : await readKinguinSandboxMedia(
+              createKinguinSandboxCatalogClient(firstKey),
+              ids,
+            );
+      const media = await localizeKinguinSandboxMedia(
+        source,
+        previous,
+        translate,
       );
       const updates = [...media].map(([id, display]) => ({ id, display }));
       const updated = await connection.query(
@@ -62,6 +102,9 @@ const enrich = async (): Promise<void> => {
         ).length,
         descriptions: updates.filter(({ display }) => display.description)
           .length,
+        germanDescriptions: updates.filter(
+          ({ display }) => display.german?.description,
+        ).length,
         galleries: updates.filter(({ display }) => display.gallery.length)
           .length,
       };

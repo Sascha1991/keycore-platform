@@ -9,6 +9,13 @@ export interface KinguinSandboxMedia {
   readonly publishers: readonly string[];
   readonly languages: readonly string[];
   readonly releaseDate: string | null;
+  readonly german?: KinguinSandboxGermanText;
+}
+
+export interface KinguinSandboxGermanText {
+  readonly sourceHash: string;
+  readonly description: string;
+  readonly languages: readonly string[];
 }
 
 type JsonRecord = Readonly<Record<string, unknown>>;
@@ -58,6 +65,20 @@ export const parseKinguinSandboxMedia = (
   value: unknown,
 ): KinguinSandboxMedia => {
   const media = record(value);
+  const { sourceHash, description, languages } = record(media.german);
+  const german =
+    typeof sourceHash === "string" &&
+    /^[a-f0-9]{64}$/u.test(sourceHash) &&
+    typeof description === "string" &&
+    description.length <= 120_000 &&
+    Array.isArray(languages)
+      ? { sourceHash, description, languages: shortLabels(languages) }
+      : undefined;
+  if (
+    typeof media.description === "string" &&
+    media.description.length > 60_000
+  )
+    throw new Error("KINGUIN_MEDIA_DESCRIPTION_TOO_LARGE");
   return {
     cover: kinguinSandboxImageUrl(media.cover),
     thumbnail: kinguinSandboxImageUrl(media.thumbnail),
@@ -71,9 +92,7 @@ export const parseKinguinSandboxMedia = (
         ].slice(0, 6)
       : [],
     description:
-      typeof media.description === "string"
-        ? media.description.trim().slice(0, 10_000)
-        : "",
+      typeof media.description === "string" ? media.description.trim() : "",
     developers: shortLabels(media.developers),
     publishers: shortLabels(media.publishers),
     languages: shortLabels(media.languages),
@@ -82,6 +101,7 @@ export const parseKinguinSandboxMedia = (
       /^\d{4}-\d{2}-\d{2}(?:$|T)/u.test(media.releaseDate)
         ? media.releaseDate.slice(0, 10)
         : null,
+    ...(german ? { german } : {}),
   };
 };
 

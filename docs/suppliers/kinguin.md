@@ -152,13 +152,32 @@ this review. Do not persist the Sandbox API key on the server.
 On hosted Staging, `scripts/kinguin-enrich-staging-preview.ts` enriches the
 existing Germany selection independently from import. Run it from the
 deployed staging image with the sibling database on loopback and with
-`KEYCORE_ENV=STAGING`. Supply the database password and Sandbox API key on
-standard input, one per line, through the protected operator workflow.
+`KEYCORE_ENV=STAGING`. Use the protected operator workflow to supply
+credentials on standard input, one per line:
+
+- `refresh` (default): database password, Kinguin Sandbox API key, then
+  DeepL API Free key.
+- `translate-existing`: database password, then DeepL API Free key. This
+  only uses existing supplier metadata and does not call Kinguin again.
+
 This only updates the `sandboxDisplay` metadata on the matching sandbox
 products in one transaction. It does not reimport the catalog, change
 eligibility, create WooCommerce products or contact the live supplier API.
-Images are limited to Kinguin's HTTPS image hosts and descriptions are
-rendered as text. After a later full sandbox refresh, rerun the enrichment
+Images are limited to Kinguin's HTTPS image hosts. The operator must verify
+they are actually accessible; a returned URL does not guarantee image access.
+
+The enrichment automatically translates visible descriptions and supported
+language labels to German without a fixed source language. Official product,
+studio and publisher names remain unchanged. No translation call is made
+on page load. Only supplier display text is sent; no identifiers, credentials
+for other services, image URLs, orders or customer data are sent to DeepL.
+Long texts are split without dropping text and rejoined after translation.
+The Free API quota is checked first, with an additional 480,000-character
+per-run cap. No paid plan is invoked. Unchanged translations are reused
+when their source content is still available. Failed runs do not overwrite
+valid metadata. Details do not silently fall back to a foreign-language
+description. The attribution is a single footer notice, not an inline
+label or logo. After a later full sandbox refresh, rerun the enrichment
 for the refreshed selection.
 
 ## Offer-To-Product Mapping

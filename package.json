@@ -67,6 +67,7 @@
     "secrets:scan": "node scripts/scan-secrets.mjs"
   },
   "dependencies": {
+    "parse5": "8.0.0",
     "pg": "8.23.0",
     "redis": "6.2.0",
     "stripe": "22.5.0"

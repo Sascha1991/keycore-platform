@@ -116,9 +116,8 @@ final class Kinguin_Preview
         $gallery = is_array($media['gallery'] ?? null)
             ? array_values(array_filter(array_map([self::class, 'image_url'], $media['gallery'])))
             : [];
-        $description = is_string($media['description'] ?? null) ? $media['description'] : '';
-        $description = preg_replace('/<\s*(?:br\b[^>]*|\/(?:p|li|div|h[1-6]))\s*>/i', "\n\n", $description) ?? '';
-        $description = trim(html_entity_decode(wp_strip_all_tags($description), ENT_QUOTES | ENT_HTML5, 'UTF-8'));
+        $translated = true === ($media['translated'] ?? null);
+        $description = $translated && is_string($media['description'] ?? null) ? trim($media['description']) : '';
         $date = is_string($media['releaseDate'] ?? null) && 1 === preg_match('/^\d{4}-\d{2}-\d{2}$/D', $media['releaseDate'])
             ? strtotime($media['releaseDate'] . 'T12:00:00Z')
             : false;
@@ -128,11 +127,15 @@ final class Kinguin_Preview
             'image' => self::image_url($media['cover'] ?? null) ?? ($gallery[0] ?? self::image_url($media['thumbnail'] ?? null)),
             'gallery' => $gallery,
             'description' => $description,
+            'translated' => $translated,
+            'release_date' => false === $date ? null : [
+                'iso' => $media['releaseDate'],
+                'label' => wp_date('d.m.Y', $date),
+            ],
             'facts' => array_filter([
                 __('Entwickler', 'keycore-platform') => self::label_list($media['developers'] ?? null),
-                __('Publisher', 'keycore-platform') => self::label_list($media['publishers'] ?? null),
-                __('Sprachen', 'keycore-platform') => self::label_list($media['languages'] ?? null),
-                __('Erscheinungsdatum', 'keycore-platform') => false === $date ? '' : wp_date('d.m.Y', $date),
+                __('Herausgeber', 'keycore-platform') => self::label_list($media['publishers'] ?? null),
+                __('Sprachen', 'keycore-platform') => $translated ? self::label_list($media['languages'] ?? null) : '',
             ]),
         ];
     }
