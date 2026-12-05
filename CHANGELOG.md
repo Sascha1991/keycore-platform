@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Added a sandbox-only Kinguin ESA v2 catalog importer for a dedicated local
+  PostgreSQL database. The import records mapped category slugs, text-key stock
+  and Germany eligibility without publishing or enabling purchases.
+  It recognizes supported product title formats when sandbox tags are empty
+  and treats verified European and global regions as eligible for Germany
+  unless region or activation restrictions prevent it.
+
 - Improved the responsive Help & Service pages and footer. Contact now points
   to the existing protected Support and password recovery flows. Managed
   staging content updates preserve editor-written pages and existing titles.
