@@ -97,6 +97,8 @@ describe("AdminHttpController", () => {
     expect(response.body).not.toContain("Synthetic <img>");
     expect(response.body).toContain("Spiele / PC / Steam");
     expect(response.body).toContain("Für Deutschland geeignet");
+    expect(response.body).toContain("Für Deutschland (inkl. Titelhinweise)");
+    expect(response.body).toContain("Für Deutschland bestätigt");
     expect(response.body).toContain("Nicht im Shop");
     expect(response.body).toContain("1 geeignet · 1 gesperrt");
     expect(response.body).toContain("Seite 2 von 2");
@@ -116,6 +118,46 @@ describe("AdminHttpController", () => {
     expect(denied.statusCode).toBe(403);
     expect(list).toHaveBeenCalledTimes(1);
     expect((await fixture().handle(review)).statusCode).toBe(404);
+  });
+
+  it("labels title hints separately from verified Germany offers", async () => {
+    const list = vi.fn<KinguinReviewPort["list"]>().mockResolvedValue({
+      state: "SUCCEEDED",
+      categories: [],
+      total: 1,
+      matched: 1,
+      items: [
+        {
+          id: "synthetic-1",
+          title: "Synthetic EU",
+          platform: "UNKNOWN",
+          type: "GAME",
+          categories: [],
+          decision: "TITLE_HINT",
+          offers: 1,
+          allowed: 0,
+          blocked: 0,
+          review: 1,
+          disabled: 0,
+        },
+      ],
+    });
+    const response = await fixture({ kinguinReview: { list } }).handle({
+      ...authenticated("GET", "/admin/catalog"),
+      query: new URLSearchParams("source=kinguin-sandbox&decision=TITLE_HINT"),
+    });
+    expect(response.statusCode).toBe(200);
+    expect(response.body).toContain(
+      '<span class="status status-info">Für Deutschland (Titelhinweis)</span>',
+    );
+    expect(response.body).toContain('value="TITLE_HINT" selected');
+    expect(response.body).toContain("0 geeignet · 0 gesperrt · 1 in Prüfung");
+    expect(list).toHaveBeenCalledWith({
+      category: "",
+      decision: "TITLE_HINT",
+      page: 1,
+      search: "",
+    });
   });
 
   it("does not present partial snapshots or accept an invalid review filter", async () => {

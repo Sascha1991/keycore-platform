@@ -10,6 +10,13 @@ import {
 import { kinguinImportDatabase } from "../suppliers/kinguin/kinguin-local-import.js";
 import type { Queryable } from "./client.js";
 
+// Title hints belong to the sandbox view only, not the persisted region decision.
+const positiveTitleRegion = String.raw`\m(eu|global)\M`;
+const ambiguousTitleRegion = [
+  String.raw`\m((non|not)[^[:alnum:]]*(eu|global)|except|excl|excludes?|excluded|excluding|without|vpn|foreign account|ohne|außer|ausgenommen)\M`,
+  String.raw`\m(not[[:space:]]+(available|for|in|supported)|nicht[[:space:]]+(für|verfügbar|in|aktivierbar))\M`,
+].join("|");
+
 export const openStagingKinguinReviewPool = (
   stagingDatabaseUrl: string,
 ): Pool => {
@@ -41,12 +48,13 @@ export class PostgresStagingKinguinReview implements KinguinReviewPort {
                     count(*) FILTER (WHERE latest.decision = 'ALLOWED')::int AS allowed,
                     count(*) FILTER (WHERE latest.decision = 'BLOCKED')::int AS blocked,
                     count(*) FILTER (WHERE latest.decision IS NULL OR latest.decision = 'REVIEW_REQUIRED')::int AS review,
-                    count(*) FILTER (WHERE latest.decision = 'DISABLED')::int AS disabled
+                    count(*) FILTER (WHERE latest.decision = 'DISABLED')::int AS disabled,
+                    count(*) FILTER (WHERE latest.reason_code = 'REGION_EVIDENCE_CONTRADICTORY')::int AS contradictory
            FROM latest_run run
            JOIN supplier_offers so ON so.supplier_id = run.supplier_id AND so.active
            LEFT JOIN offers o ON o.supplier_offer_id = so.id
            LEFT JOIN LATERAL (
-               SELECT rd.decision FROM region_decisions rd WHERE rd.offer_id = o.id
+               SELECT rd.decision, rd.reason_code FROM region_decisions rd WHERE rd.offer_id = o.id
                ORDER BY rd.evaluated_at DESC, rd.id DESC LIMIT 1
            ) latest ON true
            WHERE run.status = 'SUCCEEDED'
@@ -58,6 +66,8 @@ export class PostgresStagingKinguinReview implements KinguinReviewPort {
                   COALESCE(totals.blocked, 0) AS blocked, COALESCE(totals.review, 0) AS review,
                   COALESCE(totals.disabled, 0) AS disabled,
                   CASE WHEN totals.allowed > 0 THEN 'ALLOWED'
+                       WHEN totals.review > 0 AND totals.blocked = 0 AND totals.disabled = 0
+                            AND totals.contradictory = 0 AND p.title ~* $7 AND p.title !~* $8 THEN 'TITLE_HINT'
                        WHEN totals.review > 0 THEN 'REVIEW_REQUIRED'
                        WHEN totals.blocked > 0 THEN 'BLOCKED'
                        WHEN totals.disabled > 0 THEN 'DISABLED'
@@ -71,7 +81,8 @@ export class PostgresStagingKinguinReview implements KinguinReviewPort {
            SELECT * FROM snapshot
            WHERE ($1 = '' OR strpos(lower(title), lower($1)) > 0 OR id = $1)
              AND ($2 = '' OR categories ? $2 OR ($2 = $4 AND categories = '[]'::jsonb))
-             AND ($3 = '' OR decision = $3)
+             AND ($3 = '' OR decision = $3 OR ($3 = 'ALLOWED' AND decision = 'TITLE_HINT')
+                      OR ($3 = 'VERIFIED_ALLOWED' AND decision = 'ALLOWED'))
          ), page AS (
            SELECT * FROM matched ORDER BY lower(title), id LIMIT $5 OFFSET $6
          )
@@ -88,6 +99,8 @@ export class PostgresStagingKinguinReview implements KinguinReviewPort {
           kinguinReviewUnclassified,
           kinguinReviewPageSize,
           (query.page - 1) * kinguinReviewPageSize,
+          positiveTitleRegion,
+          ambiguousTitleRegion,
         ],
       );
       return rows[0] ?? emptyKinguinReview();
