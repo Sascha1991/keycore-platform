@@ -41,6 +41,7 @@ function __(string $value, string $domain): string { return $value; }
 function plugins_url(string $path, string $file): string { return '/plugins/keycore-platform/' . $path; }
 function wp_enqueue_style(string $handle, string $src, array $deps, string $version): void {}
 function home_url(string $path = ''): string { return 'https://staging.keyrano.de' . $path; }
+function add_query_arg(string $key, string $value, string $url): string { return $url . '?' . http_build_query([$key => $value]); }
 function admin_url(string $path = ''): string { return '/wp-admin/' . $path; }
 function esc_url(string $value): string { return $value; }
 function esc_html__(string $value, string $domain): string { return $value; }
@@ -78,6 +79,13 @@ function get_option(string $name): mixed
     ][$name] ?? false;
 }
 function get_theme_mod(string $name): int { return 0; }
+function language_attributes(): void { echo 'lang="de"'; }
+function bloginfo(string $field): void { echo 'UTF-8'; }
+function wp_head(): void {}
+function wp_footer(): void {}
+function wp_body_open(): void {}
+function body_class(string $class): void { echo 'class="' . esc_attr($class) . '"'; }
+function do_blocks(string $blocks): string { return '<footer>Service</footer>'; }
 function wp_get_attachment_image(int $id, string $size, bool $icon, array $attributes): string
 {
     return '<img src="/configured-logo.webp" class="' . esc_attr($attributes['class']) . '" alt="' . esc_attr($attributes['alt']) . '">';
@@ -127,6 +135,9 @@ function wp_remote_request(string $url, array $arguments): array
         ];
     if (str_ends_with($url, '/v1/storefront-status')) {
         $payload = ['status' => $GLOBALS['keyrano_storefront_state']];
+    }
+    if (str_ends_with($url, '/v1/kinguin-sandbox-preview')) {
+        $payload = $GLOBALS['keyrano_preview_fixture'];
     }
     $body = json_encode($payload, JSON_UNESCAPED_SLASHES);
     $timestamp = gmdate('c');
@@ -347,6 +358,40 @@ assert_true(str_contains($header_html, 'name="post_type" value="product"'), 'Nat
 assert_true(str_contains($header_html, 'href="/cart/"') && str_contains($header_html, 'href="/myaccount/"'), 'Storefront customer links do not use WooCommerce');
 assert_true(str_contains($header_html, 'href="https://staging.keyrano.de/#keyrano-katalog"'), 'Storefront catalog does not point to the configured front page');
 assert_true(! preg_match('/Kontakt|AGB|Impressum/', $header_html), 'Footer links leaked into the header');
+assert_true(str_contains($header_html, '?keyrano_kinguin_preview=all'), 'Staging preview link is missing');
+$GLOBALS['keyrano_preview_fixture'] = [
+    'status' => 'OK',
+    'products' => [
+        ['title' => 'Synthetic <script>alert(1)</script> EU', 'tags' => ['games', 'games-plattformen-pc-steam'], 'verification' => 'TITLE_HINT'],
+        ['title' => 'Synthetic verified software', 'tags' => ['software'], 'verification' => 'VERIFIED'],
+    ],
+    'facets' => [
+        ['slug' => 'games', 'label' => 'Spiele', 'group' => 'CATEGORY', 'count' => 1],
+        ['slug' => 'games-plattformen-pc-steam', 'label' => 'PC / Steam', 'group' => 'PLATFORM', 'count' => 1],
+        ['slug' => 'software', 'label' => 'Software', 'group' => 'CATEGORY', 'count' => 1],
+    ],
+];
+$preview_bridge = new \KeyRaNo\Storefront\Bridge_Client();
+$_GET['keyrano_kinguin_preview'] = 'all';
+assert_true(\KeyRaNo\Storefront\Kinguin_Preview::requested(), 'Staging preview request is not recognized');
+$preview_payload = $preview_bridge->kinguin_sandbox_preview();
+unset($_GET['keyrano_kinguin_preview']);
+$view = \KeyRaNo\Storefront\Kinguin_Preview::view($preview_payload, 'games-plattformen-pc-steam');
+assert_true(200 === $view['status'] && 2 === $view['total'] && 1 === count($view['products']), 'Preview platform filter did not scope the results');
+ob_start();
+require __DIR__ . '/../templates/kinguin-preview.php';
+$preview_html = (string) ob_get_clean();
+assert_true(substr_count($preview_html, 'keyrano_kinguin_preview=games-plattformen-pc-steam') === 2, 'Platform is missing from Products menu or preview filters');
+assert_true(str_contains($preview_html, 'Nicht kaufbar') && str_contains($preview_html, 'EU-/Global-Titelhinweis'), 'Preview does not distinguish an unverified, non-purchasable entry');
+assert_true(str_contains($preview_html, '&lt;script&gt;') && ! str_contains($preview_html, '<script>') && ! str_contains($preview_html, 'Synthetic verified software'), 'Preview rendered unescaped or out-of-filter data');
+assert_true(! str_contains($preview_html, 'add-to-cart'), 'Preview contains a purchase control');
+assert_true(404 === \KeyRaNo\Storefront\Kinguin_Preview::view($preview_payload, 'missing')['status'], 'Invalid preview facet was not rejected');
+$GLOBALS['keyrano_test_environment'] = 'production';
+$_GET['keyrano_kinguin_preview'] = 'all';
+assert_true(! \KeyRaNo\Storefront\Kinguin_Preview::requested() && null === $preview_bridge->kinguin_sandbox_preview(), 'Preview is enabled in production');
+assert_true(! str_contains($header_filter('', $header_block), 'keyrano_kinguin_preview'), 'Preview link is visible in production');
+unset($GLOBALS['keyrano_test_environment'], $_GET['keyrano_kinguin_preview']);
+$GLOBALS['keyrano_remote_requests'] = [];
 $GLOBALS['keyrano_layout_front'] = 'posts';
 assert_true(str_contains($header_filter('', $header_block), 'href="/shop/#keyrano-katalog"'), 'Storefront catalog does not point to the separate shop page');
 unset($GLOBALS['keyrano_layout_front']);

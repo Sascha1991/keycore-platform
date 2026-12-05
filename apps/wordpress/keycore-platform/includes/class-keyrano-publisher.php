@@ -14,7 +14,7 @@ final class Publisher
 
     public function maybe_sync(): void
     {
-        if ('staging' !== wp_get_environment_type() || false !== get_transient(self::CATALOG_SYNC_TRANSIENT)) {
+        if ('staging' !== wp_get_environment_type() || Kinguin_Preview::requested() || false !== get_transient(self::CATALOG_SYNC_TRANSIENT)) {
             return;
         }
         if ($this->sync()) {

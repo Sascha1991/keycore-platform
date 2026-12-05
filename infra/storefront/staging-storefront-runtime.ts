@@ -97,6 +97,9 @@ export interface StagingStorefrontRuntimeDependencies {
   readonly storefrontAvailable?: NonNullable<
     StagingStorefrontBridgeOptions["storefrontAvailable"]
   >;
+  readonly kinguinPreview?: NonNullable<
+    StagingStorefrontBridgeOptions["kinguinPreview"]
+  >;
 }
 
 export const createStagingStorefrontRuntime = async (
@@ -224,6 +227,9 @@ export const createStagingStorefrontRuntime = async (
         : {}),
       ...(dependencies.storefrontAvailable
         ? { storefrontAvailable: dependencies.storefrontAvailable }
+        : {}),
+      ...(dependencies.kinguinPreview
+        ? { kinguinPreview: dependencies.kinguinPreview }
         : {}),
       ...(dependencies.sendSupportConfirmation
         ? { sendSupportConfirmation: dependencies.sendSupportConfirmation }

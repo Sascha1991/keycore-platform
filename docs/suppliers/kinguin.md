@@ -133,8 +133,16 @@ Only a completed full snapshot is shown; a running or failed latest import
 does not expose partially refreshed rows.
 
 The Staging Admin connects read-only to the sibling PostgreSQL database
-`keycore_kinguin_import`. The normal staging catalog, checkout, pricing and
-Storefront do not read this database. An operator must provision the separate
+`keycore_kinguin_import`. The staging shop's **Produkte → Kinguin-Vorschau ·
+Staging** menu entry shows the same Germany selection (verified rows and
+EU/Global title hints) from that database. Only the authenticated internal
+Staging bridge can read the preview. It contains names and category/platform
+filters, but no prices, stock, offer IDs, or purchase links. A missing,
+incomplete or oversized snapshot fails closed instead of showing partial
+results. The ordinary WooCommerce catalog, checkout and pricing do not use
+this preview, and it has no production entry point.
+
+An operator must provision the separate
 database with the existing staging application role, apply the schema there
 and run the sandbox-only importer from the deployed image using a loopback
 connection. Do not copy data into, migrate or reseed `keycore_staging` for

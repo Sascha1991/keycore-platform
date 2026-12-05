@@ -14,6 +14,10 @@ import {
 import { PostgresOperationsControlRepository } from "../infra/postgres/operations-control-repositories.js";
 import { PostgresPromotionRepository } from "../infra/postgres/promotion-repository.js";
 import { PostgresAuditEventRepository } from "../infra/postgres/repositories.js";
+import {
+  openStagingKinguinReviewPool,
+  PostgresStagingKinguinReview,
+} from "../infra/postgres/staging-kinguin-review.js";
 import { createPostgresStagingCheckout } from "../infra/storefront/staging-checkout.js";
 import { PostgresStagingPurchaseDocuments } from "../infra/storefront/staging-purchase-documents.js";
 import { createPostgresStagingGuestOrderClaim } from "../infra/storefront/staging-guest-claim.js";
@@ -33,11 +37,17 @@ if (process.env.KEYCORE_ENV !== "STAGING") {
   throw new Error("STAGING_STOREFRONT_ENVIRONMENT_REQUIRED");
 }
 
-const databasePool = createPostgresPool({
-  connectionString: internalDatabaseUrl(
-    required("KEYCORE_STAGING_POSTGRES_PASSWORD"),
-  ),
-});
+const connectionString = internalDatabaseUrl(
+  required("KEYCORE_STAGING_POSTGRES_PASSWORD"),
+);
+const databasePool = createPostgresPool({ connectionString });
+const kinguinReviewPool = openStagingKinguinReviewPool(connectionString);
+kinguinReviewPool.on("error", () =>
+  console.error("STAGING_KINGUIN_PREVIEW_CONNECTION_LOST"),
+);
+const kinguinReview = new PostgresStagingKinguinReview(
+  new PostgresTransactionBoundary(kinguinReviewPool),
+);
 const runtime = await createStagingStorefrontRuntime(
   {
     allowedOrigin: required("KEYRANO_STAGING_ORIGIN"),
@@ -71,7 +81,10 @@ const server = createServer((request, response) => {
 for (const signal of ["SIGINT", "SIGTERM"] as const) {
   process.once(signal, () => {
     server.close(() => {
-      void databasePool.end().finally(() => process.exit(0));
+      void Promise.allSettled([
+        databasePool.end(),
+        kinguinReviewPool.end(),
+      ]).then(() => process.exit(0));
     });
   });
 }
@@ -95,6 +108,7 @@ async function dependencies() {
     }),
     guestOrderClaim: createPostgresStagingGuestOrderClaim(database),
     invoiceAudit: new PostgresAuditEventRepository(database),
+    kinguinPreview: () => kinguinReview.storefrontPreview(),
     purchaseDocuments: new PostgresStagingPurchaseDocuments(
       database,
       required("KEYCORE_FULFILLMENT_MASTER_KEY"),

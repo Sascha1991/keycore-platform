@@ -8,6 +8,11 @@ import {
   type KinguinReviewQuery,
 } from "../admin/staging-kinguin-review.js";
 import { kinguinImportDatabase } from "../suppliers/kinguin/kinguin-local-import.js";
+import {
+  kinguinPreviewLimit,
+  projectStagingKinguinPreview,
+  type StagingKinguinPreview,
+} from "../storefront/staging-kinguin-preview.js";
 import type { Queryable } from "./client.js";
 
 // Title hints belong to the sandbox view only, not the persisted region decision.
@@ -36,6 +41,22 @@ export class PostgresStagingKinguinReview implements KinguinReviewPort {
   public constructor(private readonly database: Queryable) {}
 
   public async list(query: KinguinReviewQuery): Promise<KinguinReviewPage> {
+    return this.readPage(query, kinguinReviewPageSize);
+  }
+
+  public async storefrontPreview(): Promise<StagingKinguinPreview | null> {
+    return projectStagingKinguinPreview(
+      await this.readPage(
+        { category: "", decision: "ALLOWED", page: 1, search: "" },
+        kinguinPreviewLimit,
+      ),
+    );
+  }
+
+  private async readPage(
+    query: KinguinReviewQuery,
+    limit: number,
+  ): Promise<KinguinReviewPage> {
     try {
       const { rows } = await this.database.query<KinguinReviewPage>(
         `WITH latest_run AS (
@@ -97,8 +118,8 @@ export class PostgresStagingKinguinReview implements KinguinReviewPort {
           query.category,
           query.decision,
           kinguinReviewUnclassified,
-          kinguinReviewPageSize,
-          (query.page - 1) * kinguinReviewPageSize,
+          limit,
+          (query.page - 1) * limit,
           positiveTitleRegion,
           ambiguousTitleRegion,
         ],

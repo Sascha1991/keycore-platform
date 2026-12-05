@@ -18,6 +18,7 @@ final class Plugin
         add_action('init', [(new Maintenance($bridge)), 'guard'], 0);
         add_action('init', [$account, 'register_endpoints']);
         add_action('init', [$publisher, 'maybe_sync'], 20);
+        add_action('template_redirect', [(new Kinguin_Preview($bridge)), 'maybe_render'], 0);
         add_filter('woocommerce_account_menu_items', [$account, 'menu_items']);
         add_filter('woocommerce_account_menu_item_classes', [$account, 'menu_item_classes'], 10, 2);
         add_action('woocommerce_account_dashboard', [$account, 'render_dashboard_links']);

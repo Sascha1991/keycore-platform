@@ -847,6 +847,65 @@ footer:has(.keyrano-footer-columns) figure img { height: auto; max-width: min(10
 .keyrano-site-header .keyrano-product-menu li + li { border-top: 1px solid #e3e3ed; }
 .keyrano-site-header .keyrano-product-menu a { box-sizing: border-box; justify-content: start; width: 100%; }
 .keyrano-site-header .keyrano-product-menu a:hover { background: #efe7fc; border-color: transparent; }
+.keyrano-preview-menu-group { background: #edf0f7; color: #363b4d; font-size: 13px; font-weight: 700; padding: 8px 12px; }
+
+.keyrano-preview-page { background: #f7f8fb; color: #20232e; }
+.keyrano-preview-page .wp-site-blocks { padding-block-start: 0; }
+.keyrano-preview {
+  box-sizing: border-box;
+  margin: 0 auto;
+  max-width: 1440px;
+  padding: 28px clamp(16px, 4%, 52px) 48px;
+}
+.keyrano-preview h1 { font-size: 32px; margin: 6px 0 20px; overflow-wrap: anywhere; }
+.keyrano-preview h2 { font-size: 18px; margin: 0 0 12px; }
+.keyrano-preview__flag { color: #74420b; font-size: 14px; font-weight: 700; margin: 0; }
+.keyrano-preview__layout { display: grid; gap: 24px; grid-template-columns: minmax(200px, 260px) minmax(0, 1fr); }
+.keyrano-preview__layout nav { border-inline-end: 1px solid #dce1ea; padding-inline-end: 14px; }
+.keyrano-preview__layout nav h2 { font-size: 15px; margin: 16px 0 4px; }
+.keyrano-preview__layout nav ul, .keyrano-preview__results { list-style: none; margin: 0; padding: 0; }
+.keyrano-preview__layout nav a {
+  align-items: baseline;
+  border-radius: 6px;
+  color: #262a3b;
+  display: flex;
+  font-size: 15px;
+  gap: 8px;
+  justify-content: space-between;
+  overflow-wrap: anywhere;
+  padding: 9px 10px;
+  text-decoration: none;
+}
+.keyrano-preview__layout nav a:hover, .keyrano-preview__layout nav a[aria-current="page"] { background: #e9e9f4; color: #402577; }
+.keyrano-preview__layout nav a span { color: #585f72; font-variant-numeric: tabular-nums; }
+.keyrano-preview__results { border-block-start: 1px solid #dce1ea; }
+.keyrano-preview__results li {
+  align-items: baseline;
+  background: #fff;
+  border-block-end: 1px solid #dce1ea;
+  display: flex;
+  flex-wrap: wrap;
+  font-size: 15px;
+  gap: 6px 16px;
+  justify-content: space-between;
+  overflow-wrap: anywhere;
+  padding: 10px 12px;
+}
+.keyrano-preview__badge {
+  background: #fcf1d8;
+  border-radius: 5px;
+  color: #714408;
+  font-size: 13px;
+  font-weight: 600;
+  padding: 3px 7px;
+}
+.keyrano-preview__badge.is-confirmed { background: #dff3ea; color: #15583f; }
+@media (max-width: 720px) {
+  .keyrano-preview__layout { grid-template-columns: minmax(0, 1fr); }
+  .keyrano-preview__layout nav { border-block-end: 1px solid #dce1ea; border-inline-end: 0; padding: 0 0 12px; }
+  .keyrano-preview__layout nav ul { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr)); gap: 4px; }
+}
+
 .keyrano-market-banner {
   background: #14141c;
   display: grid;

@@ -6,7 +6,7 @@ namespace KeyRaNo\Storefront;
 
 final class Storefront
 {
-    public static function header(string $content, array $block): string
+    public static function header(string $content, array $block, array $preview_facets = []): string
     {
         $attributes = $block['attrs'] ?? [];
         if (
@@ -74,6 +74,17 @@ final class Storefront
                             <?php foreach ($categories as $category) : ?>
                                 <li><a href="<?php echo esc_url($category['url']); ?>"><?php echo esc_html($category['name']); ?></a></li>
                             <?php endforeach; ?>
+                            <?php if ('staging' === wp_get_environment_type()) : ?>
+                                <li><a href="<?php echo esc_url(Kinguin_Preview::url()); ?>"><?php esc_html_e('Kinguin-Vorschau · Staging', 'keycore-platform'); ?></a></li>
+                                <?php foreach (Kinguin_Preview::groups() as $group => $label) : ?>
+                                    <?php $entries = array_filter($preview_facets, static fn (array $facet): bool => $facet['group'] === $group); ?>
+                                    <?php if ([] === $entries) { continue; } ?>
+                                    <li class="keyrano-preview-menu-group"><?php echo esc_html($label); ?></li>
+                                    <?php foreach ($entries as $facet) : ?>
+                                        <li><a href="<?php echo esc_url(Kinguin_Preview::url($facet['slug'])); ?>"><?php echo esc_html($facet['label']); ?></a></li>
+                                    <?php endforeach; ?>
+                                <?php endforeach; ?>
+                            <?php endif; ?>
                         </ul>
                     </details>
                     <div class="keyrano-category-links">

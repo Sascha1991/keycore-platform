@@ -23,6 +23,14 @@ final class Bridge_Client implements Bridge
         return $this->request('GET', '/v1/catalog');
     }
 
+    /** @return array<string, mixed>|null */
+    public function kinguin_sandbox_preview(): ?array
+    {
+        return 'staging' === wp_get_environment_type()
+            ? $this->request('GET', '/v1/kinguin-sandbox-preview', timeout: 8)
+            : null;
+    }
+
     public function storefront_available(): bool
     {
         $status = $this->request('GET', '/v1/storefront-status', timeout: 2);
