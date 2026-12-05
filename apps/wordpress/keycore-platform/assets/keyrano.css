@@ -472,10 +472,18 @@ body:has(.keyrano-content-shell) main {
   background: #0c0b12;
   color: #f7f5ff;
 }
+body:has(.keyrano-content-shell) .wp-site-blocks > main {
+  --wp--style--global--content-size: 1120px;
+  margin-block-start: 0 !important;
+  padding-block: 36px 56px;
+}
+body:has(.keyrano-legal-page) .wp-site-blocks > main { --wp--style--global--content-size: 920px; }
+body:has(.keyrano-content-shell) main > .wp-block-group:has(.keyrano-content-shell) { padding-block-start: 0 !important; }
 body:has(.keyrano-content-shell) .wp-block-post-title {
   color: #fff;
-  font-size: 52px;
-  line-height: 1.08;
+  font-size: 38px;
+  font-weight: 700;
+  line-height: 1.15;
   overflow-wrap: anywhere;
 }
 .keyrano-content-shell,
@@ -484,10 +492,11 @@ body:has(.keyrano-content-shell) .wp-block-post-title {
   color: #f7f5ff;
   margin-inline: auto;
   max-width: 1120px;
-  padding-block: clamp(48px, 8vw, 96px);
-  width: min(100% - 40px, 1120px);
+  font-size: 16px;
+  padding-block: 0 16px;
+  width: 100%;
 }
-.keyrano-content-header { margin: 0 0 40px; max-width: 760px; }
+.keyrano-content-header { margin-block: 0 24px; }
 .keyrano-content-kicker {
   color: #a78bfa;
   font-size: 13px;
@@ -495,19 +504,25 @@ body:has(.keyrano-content-shell) .wp-block-post-title {
   margin: 0 0 10px;
   text-transform: uppercase;
 }
-.keyrano-content-intro { color: #aaa5b5; line-height: 1.7; margin: 16px 0 0; max-width: 680px; }
+.keyrano-content-intro {
+  color: #b9b5c5;
+  line-height: 1.6;
+  margin-block: 8px 0;
+  margin-inline: 0 !important;
+  max-width: 680px;
+}
+.keyrano-content-shell > h2 { font-size: 24px; }
 .keyrano-content-grid {
   display: grid;
-  gap: 18px;
+  gap: 16px;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   margin: 0;
 }
 .keyrano-content-card,
-.keyrano-content-section,
-.keyrano-legal-section {
+.keyrano-content-section {
   background: #15131c;
   border: 1px solid #2d2938;
-  border-radius: 12px;
+  border-radius: 8px;
   color: #c9c3d6;
   min-width: 0;
   padding: 26px;
@@ -532,7 +547,7 @@ body:has(.keyrano-content-shell) .wp-block-post-title {
   background: #181522;
   border: 1px solid #3d3550;
   border-left: 4px solid #8b5cf6;
-  border-radius: 10px;
+  border-radius: 8px;
   color: #c9c3d6;
   line-height: 1.65;
   margin: 22px 0 0;
@@ -541,44 +556,72 @@ body:has(.keyrano-content-shell) .wp-block-post-title {
 .keyrano-content-notice strong { color: #fff; }
 .keyrano-content-notice--warning { border-left-color: #e4b95f; }
 .keyrano-faq-list,
-.keyrano-legal-body { display: grid; gap: 18px; }
+.keyrano-legal-body { display: grid; gap: 16px; }
+.keyrano-faq-list { align-items: start; grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .keyrano-faq-list > *,
 .keyrano-legal-body > * { margin-inline: 0 !important; max-width: none !important; width: 100%; }
-.keyrano-faq-group { padding: 24px; }
+.keyrano-faq-list > .keyrano-faq-group {
+  background: transparent;
+  border: 0;
+  border-block-start: 1px solid #383442;
+  border-radius: 0;
+  margin-block: 0 !important;
+  padding: 16px 0 0;
+}
 .keyrano-faq-item { border-top: 1px solid #2d2938; margin: 0; padding: 0; }
+.keyrano-faq-item:first-of-type { border-top: 0; }
 .keyrano-faq-item summary {
   color: #f7f5ff;
   cursor: pointer;
   font-weight: 700;
-  list-style-position: outside;
-  padding: 18px 4px;
+  list-style-position: inside;
+  padding: 12px 4px;
 }
 .keyrano-faq-item summary:hover,
 .keyrano-faq-item summary:focus-visible { color: #c4b5fd; }
 .keyrano-faq-item[open] summary { color: #c4b5fd; }
-.keyrano-faq-item p { color: #aaa5b5; margin: 0; padding: 0 4px 20px; }
+.keyrano-faq-item p { color: #b9b5c5; margin: 0; padding: 0 4px 14px; }
 .keyrano-activation-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .keyrano-status-guide { max-width: 760px; }
-.keyrano-status-guide .wp-block-buttons { margin-top: 24px; }
-.keyrano-status-guide .wp-element-button {
+.keyrano-content-shell .wp-block-buttons { gap: 10px; margin-block: 18px; }
+.keyrano-content-shell .wp-block-button:not(.is-style-outline) .wp-element-button {
   background: #7c3aed;
   border: 1px solid #8b5cf6;
   border-radius: 8px;
   color: #fff;
   font-weight: 700;
 }
-.keyrano-status-guide .wp-element-button:hover,
-.keyrano-status-guide .wp-element-button:focus-visible { background: #8b5cf6; color: #fff; }
+.keyrano-content-shell .wp-block-button.is-style-outline .wp-element-button {
+  background: transparent;
+  border: 1px solid #6d627c;
+  border-radius: 8px;
+  color: #eee8ff;
+}
+.keyrano-content-shell .wp-block-button .wp-element-button {
+  align-items: center;
+  display: inline-flex;
+  font-size: 16px;
+  min-height: 44px;
+  overflow-wrap: anywhere;
+  padding: 9px 16px;
+}
+.keyrano-content-shell :is(a, summary):focus-visible,
+.keyrano-footer-columns a:focus-visible { outline: 2px solid #bba2ff; outline-offset: 3px; }
+.keyrano-content-shell .wp-element-button:hover { filter: brightness(1.13); }
+.keyrano-content-shell a:not(.wp-element-button) { color: #c4b5fd; }
 .keyrano-legal-page { max-width: 920px; }
 .keyrano-legal-body { margin-top: 24px; }
-.keyrano-legal-section { padding: 28px; }
+.keyrano-legal-section { border-block-start: 1px solid #383442; padding-block-start: 18px; }
 
 footer:has(.keyrano-footer-columns) {
   background: #0f0e15;
   border-top: 1px solid #2d2938;
   color: #aaa5b5;
 }
-footer:has(.keyrano-footer-columns) > .wp-block-group { padding-block: 54px 28px !important; }
+footer:has(.keyrano-footer-columns) > .wp-block-group {
+  --wp--style--global--content-size: 1120px;
+  padding-block: 36px 24px !important;
+}
 footer:has(.keyrano-footer-columns) .wp-block-site-title,
 footer:has(.keyrano-footer-columns) .wp-block-site-title a,
 footer:has(.keyrano-footer-columns) h2,
@@ -588,7 +631,7 @@ footer:has(.keyrano-footer-columns) figure img { height: auto; max-width: min(10
   display: grid !important;
   gap: 42px;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  margin-block: 34px !important;
+  margin-block: 24px !important;
 }
 .keyrano-footer-columns > .wp-block-column { flex-basis: auto !important; margin: 0; min-width: 0; }
 .keyrano-footer-columns h4 { font-size: 14px; margin: 0 0 16px; text-transform: uppercase; }
@@ -598,7 +641,9 @@ footer:has(.keyrano-footer-columns) figure img { height: auto; max-width: min(10
 .keyrano-footer-columns .wp-block-navigation-item__content {
   color: #aaa5b5;
   overflow-wrap: anywhere;
-  padding: 4px 0;
+  font-size: 15px;
+  line-height: 1.45;
+  padding: 8px 0;
   text-decoration: none;
 }
 .keyrano-footer-columns .wp-block-navigation-item__content:hover,
@@ -664,17 +709,17 @@ footer:has(.keyrano-footer-columns) figure img { height: auto; max-width: min(10
   .woocommerce .woocommerce-result-count,
   .woocommerce .woocommerce-ordering { float: none; width: 100%; }
   .woocommerce .woocommerce-ordering select { max-width: 100%; width: 100%; }
-  .keyrano-content-shell { padding-block: 48px; width: min(100% - 28px, 1120px); }
-  body:has(.keyrano-content-shell) .wp-block-post-title { font-size: 38px; }
-  .keyrano-content-header { margin-bottom: 28px; }
+  body:has(.keyrano-content-shell) .wp-site-blocks > main { padding-block: 22px 40px; }
+  body:has(.keyrano-content-shell) .wp-block-post-title { font-size: 30px; }
+  .keyrano-content-header { margin-bottom: 20px; }
   .keyrano-content-grid,
   .keyrano-activation-grid,
+  .keyrano-faq-list,
   .keyrano-footer-columns { grid-template-columns: 1fr; }
   .keyrano-content-card,
-  .keyrano-content-section,
-  .keyrano-legal-section { padding: 21px 18px; }
-  .keyrano-footer-columns { gap: 30px; }
-  footer:has(.keyrano-footer-columns) > .wp-block-group { padding-block: 40px 24px !important; }
+  .keyrano-content-section { padding: 18px; }
+  .keyrano-footer-columns { gap: 20px; }
+  footer:has(.keyrano-footer-columns) > .wp-block-group { padding-block: 28px 20px !important; }
 }
 .keyrano-checkout-result-error {
   border: 1px solid #7f1d1d;

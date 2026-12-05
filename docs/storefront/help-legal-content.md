@@ -19,6 +19,7 @@ duplicates. Content created by the bootstrap carries a hash of its last managed
 version. A later bootstrap may update untouched managed content, but it preserves
 any page whose editor content no longer matches that hash. An already existing
 manual FAQ page has no managed hash and is therefore reused without replacement.
+Existing page titles are not rewritten during managed content updates.
 
 The footer updater asks WordPress for the canonical active `footer` template
 part, then parses and mutates that post's native blocks by reference. It keeps
@@ -34,12 +35,13 @@ assume a WordPress path configuration.
 
 ## Safety Boundaries
 
-- The Contact page has no form and sends no message. A real support contact must
-  be added only after a secure support/mail workflow is approved.
+- The Contact page has no public form and sends no message. It links to the
+  authenticated account Support area and WooCommerce password recovery.
 - Bestellstatus links to the authenticated `Meine Käufe` area. It provides no
   public order-ID or email lookup.
-- Activation cards contain visible editorial placeholders, not invented vendor
-  instructions.
+- Activation help points to the platform specified for the product and its
+  official instructions. It does not claim support for specific platforms or
+  provide unreviewed vendor procedures.
 - Legal pages contain visible placeholders and an explicit warning that they are
   not legally reviewed or production-ready.
 - Checkout, identity, ownership, Invoice and Product Key reveal behavior is not
@@ -53,15 +55,18 @@ Run the normal idempotent bootstrap:
 docker compose --env-file .env.staging -f infra/docker/compose.staging.yaml --profile bootstrap run --rm wordpress-bootstrap
 ```
 
-After a repository deployment, this creates or preserves the pages, validates
-the required category slugs, completes the footer and flushes rewrite rules.
+The automatic hosted staging release does not run the bootstrap. On an existing
+staging installation, apply content separately with operator approval, using the
+active release's content-only WP-CLI script, not a catalog or account reseed.
+Review manually edited pages in the Site Editor; the script preserves them.
+The normal bootstrap command above is for setting up isolated staging.
 
 ## Manual Completion
 
 Before production readiness can be considered, the product owner must provide:
 
-- a secure, approved support contact/workflow;
-- reviewed activation instructions for each platform actually supported; and
+- an approved production support workflow and contact details;
+- reviewed activation instructions before publishing any vendor-specific steps; and
 - complete legal text and business details reviewed by qualified legal counsel.
 
 These content approvals do not approve KS-11-07 or `SECURITY-READINESS`.

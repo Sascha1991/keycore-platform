@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Improved the responsive Help & Service pages and footer. Contact now points
+  to the existing protected Support and password recovery flows. Managed
+  staging content updates preserve editor-written pages and existing titles.
+
 - Refreshed the responsive KeyRaNo customer account, prioritizing purchases
   and support. Purchase details distinguish key and invoice access; customers
   can reopen their case directly after creating it or sending a reply.
