@@ -24,17 +24,26 @@ describe("KeyRaNo account presentation", () => {
   });
 
   it("keeps purchase status pills dark and readable inside the account UI", async () => {
-    const css = await readFile(cssPath, "utf8");
+    const [css, orders, detail] = await Promise.all([
+      readFile(cssPath, "utf8"),
+      readFile(ordersTemplatePath, "utf8"),
+      readFile(
+        "apps/wordpress/keycore-platform/templates/account-order-detail.php",
+        "utf8",
+      ),
+    ]);
 
-    expect(css).toContain(
-      "body.woocommerce-account .keyrano-orders-page .keyrano-purchase__meta .keyrano-badge",
-    );
-    expect(css).toContain(
-      "body.woocommerce-account .keyrano-order-detail .keyrano-order-summary .keyrano-badge",
-    );
-    expect(css).toMatch(
-      /\.keyrano-order-summary \.keyrano-badge \{[\s\S]*?background: #24202f;[\s\S]*?border-color: #6d5a8f;[\s\S]*?color: #f7f5ff;[\s\S]*?\}/u,
-    );
+    for (const template of [orders, detail]) {
+      expect(template).toMatch(/keyrano-badge--<\?php.*::status_tone\(/u);
+    }
+    for (const tone of ["pending", "positive", "neutral", "danger"]) {
+      expect(css).toMatch(
+        new RegExp(
+          `\\.keyrano-badge--${tone} \\{ background: #[1-3][a-f0-9]{5}; border-color: #[a-f0-9]{6}; color: #[a-f0-9]{6}; \\}`,
+          "u",
+        ),
+      );
+    }
   });
 
   it("renders an account-scoped dark empty-purchase panel", async () => {
@@ -46,7 +55,7 @@ describe("KeyRaNo account presentation", () => {
     expect(template).toContain("keyrano-state keyrano-empty-state");
     expect(template).toContain("Noch keine Käufe vorhanden.");
     expect(css).toMatch(
-      /\.keyrano-account-surface \.keyrano-empty-state \{[\s\S]*?background: #15131c;[\s\S]*?border-left: 4px solid #8b5cf6;[\s\S]*?border-radius: 16px;[\s\S]*?color: #c9c3d6;[\s\S]*?grid-template-columns: 20px minmax\(0, 1fr\);[\s\S]*?\}/u,
+      /\.keyrano-account-surface \.keyrano-empty-state \{[\s\S]*?background: #15131c;[\s\S]*?border-left: 4px solid #8b5cf6;[\s\S]*?border-radius: 8px;[\s\S]*?color: #c9c3d6;[\s\S]*?grid-template-columns: 20px minmax\(0, 1fr\);[\s\S]*?\}/u,
     );
     expect(css).toContain(
       "body.woocommerce-account .keyrano-account-surface .keyrano-empty-state::before",

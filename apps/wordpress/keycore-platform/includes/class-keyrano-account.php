@@ -24,13 +24,44 @@ final class Account
     {
         $logout = $items['customer-logout'] ?? null;
         unset($items['customer-logout']);
-        $items['meine-kaeufe'] = __('Meine Käufe', 'keycore-platform');
-        $items['kauf-hinzufuegen'] = __('Kauf hinzufügen', 'keycore-platform');
-        $items['support'] = __('Support', 'keycore-platform');
+        $dashboard = isset($items['dashboard']) ? ['dashboard' => __('Übersicht', 'keycore-platform')] : [];
+        unset($items['dashboard']);
+        $items = $dashboard + [
+            'meine-kaeufe' => __('Meine Käufe', 'keycore-platform'),
+            'support' => __('Support', 'keycore-platform'),
+            'kauf-hinzufuegen' => __('Kauf hinzufügen', 'keycore-platform'),
+        ] + $items;
         if (null !== $logout) {
             $items['customer-logout'] = $logout;
         }
         return $items;
+    }
+
+    /** @param string[] $classes @return string[] */
+    public function menu_item_classes(array $classes, string $endpoint): array
+    {
+        $details = ['meine-kaeufe' => 'kauf-details', 'support' => 'support-details'];
+        $detail = isset($details[$endpoint]) ? get_query_var($details[$endpoint], '') : '';
+        if (is_string($detail) && '' !== $detail && ! in_array('is-active', $classes, true)) {
+            $classes[] = 'is-active';
+        }
+        return $classes;
+    }
+
+    public function render_dashboard_links(): void
+    {
+        $links = [
+            'meine-kaeufe' => __('Meine Käufe', 'keycore-platform'),
+            'support' => __('Meine Supportfälle', 'keycore-platform'),
+            'edit-account' => __('Kontodetails', 'keycore-platform'),
+        ];
+        ?>
+        <nav class="keyrano-account-links" aria-label="<?php esc_attr_e('Direkt zum Kontobereich', 'keycore-platform'); ?>">
+            <?php foreach ($links as $endpoint => $label) : ?>
+                <a href="<?php echo esc_url(wc_get_account_endpoint_url($endpoint)); ?>"><?php echo esc_html($label); ?><span aria-hidden="true">&rarr;</span></a>
+            <?php endforeach; ?>
+        </nav>
+        <?php
     }
 
     public function render_orders(): void
@@ -105,8 +136,7 @@ final class Account
             $identity['wpUserId'], $identity['customerId'], $command
         );
         $status = is_array($payload) ? (int) ($payload['_httpStatus'] ?? 503) : 503;
-        $case_id = $payload['case']['id'] ?? null;
-        $case_id = is_string($case_id) && preg_match('/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/iD', $case_id) ? $case_id : null;
+        $case_id = self::support_case_id($payload['case']['id'] ?? null);
         $this->render_support_result(
             201 === $status ? 'CREATED' : 'FAILED',
             $status,
@@ -132,7 +162,13 @@ final class Account
             $identity['wpUserId'], $identity['customerId'], $case_id, $message
         );
         $status = is_array($payload) ? (int) ($payload['_httpStatus'] ?? 503) : 503;
-        $this->render_support_result(200 === $status ? 'UPDATED' : 'FAILED', $status);
+        $updated = 200 === $status && 'UPDATED' === ($payload['status'] ?? null);
+        $this->render_support_result($updated ? 'UPDATED' : 'FAILED', $status, $updated ? self::support_case_id($case_id) : null);
+    }
+
+    private static function support_case_id(mixed $value): ?string
+    {
+        return is_string($value) && preg_match('/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/iD', $value) ? $value : null;
     }
 
     public function handle_claim(): void

@@ -7,11 +7,9 @@
     </nav>
     <header class="keyrano-account-page-header keyrano-account-page-header--action">
         <div>
-            <p class="keyrano-kicker"><?php echo esc_html__('Meine Käufe', 'keycore-platform'); ?></p>
             <h2><?php echo esc_html__('Meine Käufe', 'keycore-platform'); ?></h2>
-            <p class="keyrano-account-page-header__intro"><?php echo esc_html__('Alle deine Käufe auf einen Blick.', 'keycore-platform'); ?></p>
         </div>
-        <a class="button keyrano-button" href="<?php echo esc_url(wc_get_account_endpoint_url('kauf-hinzufuegen')); ?>"><?php echo esc_html__('Kauf hinzufügen', 'keycore-platform'); ?></a>
+        <a class="button keyrano-button keyrano-button--secondary" href="<?php echo esc_url(wc_get_account_endpoint_url('kauf-hinzufuegen')); ?>"><?php echo esc_html__('Kauf hinzufügen', 'keycore-platform'); ?></a>
     </header>
     <?php if ($unavailable) : ?>
         <div class="keyrano-state keyrano-state--error">
@@ -39,6 +37,9 @@
                     <div class="keyrano-purchase__identity">
                         <h3><?php echo esc_html((string) ($order['productTitle'] ?? __('Digitales Produkt', 'keycore-platform'))); ?></h3>
                         <p class="keyrano-purchase__date"><?php echo esc_html($order_date); ?></p>
+                        <?php if (true === ($order['fulfillmentAvailable'] ?? false)) : ?>
+                            <p class="keyrano-purchase__availability"><span class="keyrano-badge keyrano-badge--positive"><?php echo esc_html__('Key verfügbar', 'keycore-platform'); ?></span></p>
+                        <?php endif; ?>
                     </div>
                     <dl class="keyrano-purchase__meta">
                         <div>
@@ -50,10 +51,7 @@
                             <dd><span class="keyrano-badge keyrano-badge--<?php echo esc_attr(\KeyRaNo\Storefront\Plugin::status_tone($order_status)); ?>"><?php echo esc_html(\KeyRaNo\Storefront\Plugin::status_label($order_status)); ?></span></dd>
                         </div>
                     </dl>
-                    <?php if (true === ($order['fulfillmentAvailable'] ?? false)) : ?>
-                        <p class="keyrano-purchase__availability"><span class="keyrano-badge keyrano-badge--positive"><?php echo esc_html__('Key verfügbar', 'keycore-platform'); ?></span></p>
-                    <?php endif; ?>
-                    <a class="button keyrano-button keyrano-purchase__button" href="<?php echo esc_url(wc_get_account_endpoint_url('kauf-details') . rawurlencode((string) ($order['orderId'] ?? '')) . '/'); ?>"><?php echo esc_html__('Details ansehen', 'keycore-platform'); ?></a>
+                    <a class="button keyrano-button keyrano-button--secondary keyrano-purchase__button" href="<?php echo esc_url(wc_get_account_endpoint_url('kauf-details') . rawurlencode((string) ($order['orderId'] ?? '')) . '/'); ?>"><?php echo esc_html__('Details ansehen', 'keycore-platform'); ?></a>
                 </article>
             <?php endforeach; ?>
         </div>

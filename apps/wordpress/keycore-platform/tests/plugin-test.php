@@ -100,12 +100,12 @@ function is_user_logged_in(): bool { return $GLOBALS['keyrano_logged_in']; }
 function get_current_user_id(): int { return $GLOBALS['keyrano_current_user_id']; }
 function get_user_meta(int $user_id, string $key, bool $single = true): string { return '10000000-0000-4000-8000-000000000001'; }
 function wc_get_order(int $order_id): mixed { return $GLOBALS['keyrano_order']; }
-function get_query_var(string $name): int|string
+function get_query_var(string $name, int|string $default = 0): int|string
 {
     return match ($name) {
         'order-received' => (int) ($GLOBALS['keyrano_order']?->get_id() ?? 0),
         'post_type' => $GLOBALS['keyrano_layout_post_type'] ?? '',
-        default => 0,
+        default => $GLOBALS['keyrano_account_query'][$name] ?? $default,
     };
 }
 function wc_add_notice(string $message, string $type): void { $GLOBALS['keyrano_notices'][] = [$message, $type]; }
@@ -446,11 +446,28 @@ foreach (['init', 'woocommerce_account_meine-kaeufe_endpoint', 'woocommerce_acco
     assert_true(in_array($hook, $GLOBALS['keyrano_test_actions'], true), 'Missing hook: ' . $hook);
 }
 assert_true(in_array('woocommerce_account_menu_items', $GLOBALS['keyrano_test_filters'], true), 'Missing account menu filter');
+assert_true(in_array('woocommerce_account_menu_item_classes', $GLOBALS['keyrano_test_filters'], true), 'Missing account navigation class filter');
+assert_true(in_array('woocommerce_account_dashboard', $GLOBALS['keyrano_test_actions'], true), 'Missing account dashboard links hook');
 assert_true(in_array('woocommerce_payment_gateways', $GLOBALS['keyrano_test_filters'], true), 'Synthetic staging gateways are not registered');
 assert_true(in_array('woocommerce_thankyou_order_received_title', $GLOBALS['keyrano_test_filters'], true), 'Order Confirmation Block title filter is not registered');
 assert_true(in_array('woocommerce_thankyou_order_received_text', $GLOBALS['keyrano_test_filters'], true), 'Order Confirmation Block text filter is not registered');
 assert_true(in_array('render_block_woocommerce/order-confirmation-status', $GLOBALS['keyrano_test_filters'], true), 'Order Confirmation Block output filter is not registered');
 $account = new \KeyRaNo\Storefront\Account(new FakeBridge());
+$menu = $account->menu_items(['dashboard' => 'Dashboard', 'edit-account' => 'Kontodetails', 'extension' => 'Extension', 'customer-logout' => 'Abmelden']);
+assert_true(['dashboard', 'meine-kaeufe', 'support', 'kauf-hinzufuegen', 'edit-account', 'extension', 'customer-logout'] === array_keys($menu), 'Account navigation did not prioritize the primary customer tasks or dropped a native endpoint');
+$GLOBALS['keyrano_account_query'] = ['kauf-details' => '20000000-0000-4000-8000-000000000001'];
+assert_true(['item', 'is-active'] === $account->menu_item_classes(['item'], 'meine-kaeufe'), 'Purchase detail does not highlight its parent');
+assert_true(['item'] === $account->menu_item_classes(['item'], 'support'), 'Purchase detail incorrectly highlights Support');
+$GLOBALS['keyrano_account_query'] = ['support-details' => 'f1569577-1478-4a9b-9c2f-94d16f021e4d'];
+assert_true(['item', 'is-active'] === $account->menu_item_classes(['item'], 'support'), 'Support detail does not highlight its parent');
+assert_true(['is-active'] === $account->menu_item_classes(['is-active'], 'support'), 'Support link duplicates its native active class');
+unset($GLOBALS['keyrano_account_query']);
+ob_start();
+$account->render_dashboard_links();
+$dashboard_links = (string) ob_get_clean();
+foreach (['meine-kaeufe', 'support', 'edit-account'] as $endpoint) {
+    assert_true(str_contains($dashboard_links, 'href="/my-account/' . $endpoint . '/"'), 'Dashboard shortcut is absent: ' . $endpoint);
+}
 ob_start();
 $account->render_claim_shell();
 $claim_form = (string) ob_get_clean();
@@ -472,17 +489,22 @@ $support_list = render_support([$case_fixture], []);
 assert_true(str_contains($support_list, 'Kontoproblem'), 'Populated support list does not render the case category');
 assert_true(str_contains($support_list, 'Support-ID: f1569577-1478</span>'), 'Customer support list does not show the short case ID');
 assert_true(str_contains($support_list, '/my-account/support-details/' . $case_fixture['id'] . '/'), 'Populated support list does not link to the case');
-$support_detail = (static function (array $support_case): string {
+assert_true(strpos($support_list, 'Meine Supportfälle') < strpos($support_list, 'Neue Supportanfrage'), 'Existing cases should be shown before the creation form');
+assert_true(str_contains($support_list, 'keyrano-badge--active">Offen'), 'Open case status is not shown');
+$render_support_detail = static function (array $support_case): string {
     $messages = [['authorType' => 'OPERATOR', 'createdAt' => '2026-09-17T10:00:00Z', 'body' => 'Synthetic customer-visible reply']];
     ob_start();
     require dirname(__DIR__) . '/templates/account-support-detail.php';
     return (string) ob_get_clean();
-})($case_fixture);
+};
+$support_detail = $render_support_detail($case_fixture);
 assert_true(str_contains($support_detail, 'Kontoproblem'), 'Customer support detail does not render the case category');
 assert_true(str_contains($support_detail, 'Support-ID: f1569577-1478</span>'), 'Customer support detail does not show the short case ID');
 assert_true(str_contains($support_detail, 'Synthetic customer-visible reply'), 'Customer support detail does not render the reply');
-$render_support_confirmation = static function (string $case_id, bool $email_accepted): string {
-    $result = 'CREATED';
+assert_true(str_contains($support_detail, 'keyrano_support_reply'), 'Open support case does not offer a reply');
+$closed_support = $render_support_detail(array_replace($case_fixture, ['status' => 'CLOSED']));
+assert_true(! str_contains($closed_support, 'keyrano_support_reply') && str_contains($closed_support, 'Synthetic customer-visible reply'), 'Closed case should keep its history without a reply form');
+$render_support_confirmation = static function (?string $case_id, bool $email_accepted, string $result = 'CREATED'): string {
     ob_start();
     require dirname(__DIR__) . '/templates/account-support-result.php';
     return (string) ob_get_clean();
@@ -490,6 +512,11 @@ $render_support_confirmation = static function (string $case_id, bool $email_acc
 $support_confirmation = $render_support_confirmation($case_fixture['id'], true);
 assert_true(str_contains($support_confirmation, '<strong>f1569577-1478</strong>'), 'Support confirmation does not show the short case ID');
 assert_true(str_contains($support_confirmation, 'Sie erhalten zusätzlich eine E-Mail'), 'Accepted support email not acknowledged');
+$case_href = 'href="/my-account/support-details/' . $case_fixture['id'] . '/"';
+assert_true(str_contains($support_confirmation, $case_href), 'Successful creation does not link back to its case');
+assert_true(str_contains($render_support_confirmation($case_fixture['id'], false, 'UPDATED'), $case_href), 'Successful reply does not link back to its case');
+assert_true(! str_contains($render_support_confirmation($case_fixture['id'], false, 'FAILED'), $case_href), 'Failed action leaks a case link');
+assert_true(! str_contains($render_support_confirmation(null, false, 'CREATED'), 'Supportfall öffnen'), 'Missing case ID generated a case link');
 $support_without_email = $render_support_confirmation($case_fixture['id'], false);
 assert_true(str_contains($support_without_email, '<strong>f1569577-1478</strong>'), 'Failed mail must not hide the short case ID');
 assert_true(str_contains($support_without_email, 'konnte nicht versendet werden'), 'Failed support email must be disclosed');
@@ -527,7 +554,7 @@ $orders_html = render_orders([
         'totalMinor' => '2199',
     ],
 ]);
-assert_true(false !== strpos($orders_html, 'Alle deine Käufe auf einen Blick.'), 'Purchase overview heading is absent');
+assert_true(str_contains($orders_html, '<h2>Meine Käufe</h2>'), 'Purchase overview heading is absent');
 assert_true(false !== strpos($orders_html, '12,99 €'), 'Purchase total is absent');
 assert_true(false !== strpos($orders_html, 'Bereit'), 'Ready purchase status is absent');
 assert_true(false !== strpos($orders_html, 'In Bearbeitung'), 'Pending purchase status is absent');

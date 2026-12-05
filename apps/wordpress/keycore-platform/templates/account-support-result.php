@@ -13,6 +13,11 @@
         <?php else : ?>
             <strong><?php echo esc_html('UPDATED' === $result ? __('Antwort wurde hinzugefügt.', 'keycore-platform') : __('Supportanfrage konnte nicht bearbeitet werden.', 'keycore-platform')); ?></strong>
         <?php endif; ?>
-        <p><a href="<?php echo esc_url(wc_get_account_endpoint_url('support')); ?>"><?php echo esc_html__('Zurück zum Support', 'keycore-platform'); ?></a></p>
+        <div class="keyrano-result-actions">
+            <?php if (null !== $case_id && in_array($result, ['CREATED', 'UPDATED'], true)) : ?>
+                <a class="keyrano-button" href="<?php echo esc_url(wc_get_account_endpoint_url('support-details') . rawurlencode($case_id) . '/'); ?>"><?php echo esc_html__('Supportfall öffnen', 'keycore-platform'); ?></a>
+            <?php endif; ?>
+            <a href="<?php echo esc_url(wc_get_account_endpoint_url('support')); ?>"><?php echo esc_html__('Zurück zum Support', 'keycore-platform'); ?></a>
+        </div>
     </div>
 </section>
