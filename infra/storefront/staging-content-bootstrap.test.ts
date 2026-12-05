@@ -39,6 +39,11 @@ describe("staging help, legal and footer content bootstrap", () => {
     expect(bootstrap).toContain("KEYRANO_CONTENT_HASH_META");
     expect(bootstrap).toContain("$managed_hash === ''");
     expect(bootstrap).toContain("! hash_equals($managed_hash");
+    const managedUpdate = bootstrap.match(
+      /wp_update_post\(\[\s*'ID' => \$existing->ID,[\s\S]*?\], true\)/u,
+    )?.[0];
+    expect(managedUpdate).toContain("'post_content'");
+    expect(managedUpdate).not.toContain("'post_title'");
   });
 
   it("uses the verified WooCommerce category slugs for the preserved Shop links", () => {
@@ -110,13 +115,28 @@ describe("staging help, legal and footer content bootstrap", () => {
     }
   });
 
-  it("keeps unavailable workflows fail closed and legal copy visibly provisional", () => {
+  it("links help actions to the native account without creating public lookup or contact forms", () => {
     expect(bootstrap).not.toContain("<form");
     expect(bootstrap).not.toContain("order_id");
     expect(bootstrap).not.toContain("email_address");
-    expect(bootstrap).toContain("Diese Seite sendet keine Nachricht.");
+    for (const endpoint of [
+      "support",
+      "lost-password",
+      "meine-kaeufe",
+      "kauf-hinzufuegen",
+    ]) {
+      expect(bootstrap).toContain(`wc_get_account_endpoint_url('${endpoint}')`);
+    }
+    expect(bootstrap).toContain("Wo finde ich die Support-ID wieder?");
     expect(bootstrap).toContain(
       "Es gibt keine öffentliche Suche per Bestellnummer oder E-Mail-Adresse.",
+    );
+  });
+
+  it("keeps activation platform-neutral and legal copy visibly provisional", () => {
+    expect(bootstrap).toContain("offizielle Website oder App");
+    expect(bootstrap).not.toContain(
+      "[Offizielle Aktivierungsschritte ergänzen]",
     );
     expect(bootstrap).toContain(
       "Dieser Inhalt ist nicht rechtlich geprüft und nicht produktionsbereit.",
@@ -124,7 +144,6 @@ describe("staging help, legal and footer content bootstrap", () => {
     expect(bootstrap).toContain(
       "[Unternehmensname, Rechtsform und Anschrift ergänzen]",
     );
-    expect(bootstrap).toContain("[Offizielle Aktivierungsschritte ergänzen]");
   });
 
   it("provides bounded responsive page and footer layouts", () => {
@@ -134,8 +153,8 @@ describe("staging help, legal and footer content bootstrap", () => {
       "grid-template-columns: repeat(3, minmax(0, 1fr))",
     );
     expect(styles).toContain("@media (max-width: 720px)");
-    expect(styles).toContain(
-      ".keyrano-footer-columns { grid-template-columns: 1fr; }",
+    expect(styles).toMatch(
+      /\.keyrano-faq-list,\s*\.keyrano-footer-columns \{ grid-template-columns: 1fr; \}/u,
     );
   });
 });

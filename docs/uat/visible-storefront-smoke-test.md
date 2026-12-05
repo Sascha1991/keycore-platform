@@ -54,6 +54,12 @@ case from the confirmation. Send a reply and reopen the same case. Check that
 the list, confirmation and detail agree on the reference, that the history
 contains both messages, and that a second customer cannot open the case.
 
+Open the help and legal pages from the footer at desktop and mobile widths.
+Expand a FAQ item by keyboard. Confirm Contact opens the existing account
+Support endpoint and password recovery, Bestellstatus offers purchases and
+guest claim, and the legal pages retain their visible draft warning. No
+guest order lookup or public support form should be available on those pages.
+
 ## Execution Record
 
 The product owner completed the tested smoke-test scope on 2026-08-30. The

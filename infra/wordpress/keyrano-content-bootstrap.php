@@ -89,28 +89,35 @@ function keyrano_faq_group(string $title, string $items): string
 {
     return <<<HTML
 <!-- wp:group {"className":"keyrano-content-section keyrano-faq-group","layout":{"type":"constrained"}} -->
-<div class="wp-block-group keyrano-content-section keyrano-faq-group"><h2 class="wp-block-heading">{$title}</h2>{$items}</div>
+<div class="wp-block-group keyrano-content-section keyrano-faq-group"><!-- wp:heading -->
+<h2 class="wp-block-heading">{$title}</h2>
+<!-- /wp:heading -->{$items}</div>
 <!-- /wp:group -->
 HTML;
 }
 
+function keyrano_help_buttons(string $primary_url, string $primary_label, string $secondary_url, string $secondary_label): string
+{
+    return '<!-- wp:buttons --><div class="wp-block-buttons">' .
+        '<!-- wp:button --><div class="wp-block-button"><a class="wp-block-button__link wp-element-button" href="' . esc_url($primary_url) . '">' . esc_html($primary_label) . '</a></div><!-- /wp:button -->' .
+        '<!-- wp:button {"className":"is-style-outline"} --><div class="wp-block-button is-style-outline"><a class="wp-block-button__link wp-element-button" href="' . esc_url($secondary_url) . '">' . esc_html($secondary_label) . '</a></div><!-- /wp:button -->' .
+        '</div><!-- /wp:buttons -->';
+}
+
 function keyrano_faq_content(): string
 {
-    $groups = keyrano_faq_group('Bestellung',
-        keyrano_faq_item('Wo finde ich meine Käufe?', 'Melde dich an und öffne unter „Mein Konto“ den Bereich „Meine Käufe“. Dort werden nur Käufe angezeigt, die sicher deinem Konto zugeordnet sind.') .
-        keyrano_faq_item('Warum ist ein Kauf noch in Bearbeitung?', 'Ein Kauf kann noch verarbeitet werden. Prüfe den Status später erneut. Ein Produktschlüssel wird auf der normalen Übersichtsseite nicht angezeigt.'));
-    $groups .= keyrano_faq_group('Bezahlung',
+    $groups = keyrano_faq_group('Bestellung &amp; Bezahlung',
+        keyrano_faq_item('Wo finde ich meine Käufe?', 'Melde dich unter „Mein Konto“ an und öffne „Meine Käufe“. Dort findest du den Status deiner Bestellungen und die verfügbaren Dokumente.') .
+        keyrano_faq_item('Warum ist mein Kauf noch in Bearbeitung?', 'Die Bestellung ist noch nicht fertig verarbeitet. Sieh später erneut nach. Wenn der Status unverändert bleibt, kannst du im Kundenkonto eine Supportanfrage zum Kauf stellen.') .
         keyrano_faq_item('Welche Zahlungsarten sind verfügbar?', 'Die verfügbaren Zahlungsarten werden im Checkout angezeigt. Die aktuelle Staging-Umgebung verwendet ausschließlich ausdrücklich gekennzeichnete synthetische Testzahlungen.'));
-    $groups .= keyrano_faq_group('Produktschlüssel',
-        keyrano_faq_item('Wann kann ich meinen Key sehen?', 'Ein Key ist nur bei einem berechtigten, verfügbaren Kauf und erst nach der ausdrücklichen sicheren Anzeige sichtbar. Er wird nicht vorab in Seitenquelltext oder Bestellübersichten eingebettet.'));
-    $groups .= keyrano_faq_group('Aktivierung',
-        keyrano_faq_item('Wo finde ich Aktivierungshilfe?', 'Die Seite „Key aktivieren“ bereitet die Plattformbereiche vor. Verbindliche plattformspezifische Schritte werden erst nach redaktioneller Prüfung ergänzt.'));
-    $groups .= keyrano_faq_group('Kundenkonto',
-        keyrano_faq_item('Kann ich Käufe eines anderen Kontos öffnen?', 'Nein. Käufe und Details sind nur für das zugeordnete Kundenkonto verfügbar. Bei einer abweichenden Zuordnung wird keine Bestellung offengelegt.'));
+    $groups .= keyrano_faq_group('Produktschlüssel &amp; Aktivierung',
+        keyrano_faq_item('Wann kann ich meinen Key sehen?', 'Sobald der Key verfügbar ist, erscheint in den Kaufdetails die Schaltfläche „Key anzeigen“. Der Schlüssel steht nicht in der Bestellübersicht.') .
+        keyrano_faq_item('Wo aktiviere ich meinen Key?', 'Verwende die Plattform, die beim Produkt angegeben ist. Die Seite „Key aktivieren“ hilft dir dabei, die richtige Plattform und die nächsten Schritte zu finden.'));
     $groups .= keyrano_faq_group('Rechnung',
-        keyrano_faq_item('Wann ist eine Rechnung verfügbar?', 'Der Kaufbereich zeigt an, ob ein Dokument verfügbar ist. Staging-Dokumente sind ausschließlich synthetische Testartefakte und keine rechtlich gültigen Rechnungen.'));
-    $groups .= keyrano_faq_group('Probleme &amp; Support',
-        keyrano_faq_item('Welche Angaben helfen bei einer Anfrage?', 'Halte die sichtbare Bestellnummer und eine kurze Fehlerbeschreibung bereit. Sende niemals Passwörter oder Produktschlüssel. Ein sicherer Kontaktkanal wird auf der Kontaktseite ausgewiesen, sobald er freigegeben ist.'));
+        keyrano_faq_item('Wo kann ich die Rechnung herunterladen?', 'Öffne unter „Meine Käufe“ die Details der Bestellung. Sobald dort „Rechnung herunterladen“ angezeigt wird, kannst du das PDF abrufen. Staging-Dokumente sind synthetische Testdokumente und keine rechtlich gültigen Rechnungen.'));
+    $groups .= keyrano_faq_group('Kundenkonto &amp; Support',
+        keyrano_faq_item('Wo finde ich die Support-ID wieder?', 'Nach dem Absenden wird dir die kurze Support-ID angezeigt. Du findest dieselbe ID später in „Meine Supportfälle“ und im Nachrichtenverlauf des Falls.') .
+        keyrano_faq_item('Welche Angaben helfen bei einer Anfrage?', 'Wähle den betroffenen Kauf, falls vorhanden, und beschreibe kurz das Problem. Sende keine Passwörter, Kaufcodes oder Produktschlüssel.'));
 
     return '<!-- wp:group {"className":"keyrano-content-shell keyrano-faq-page","layout":{"type":"constrained"}} --><div class="wp-block-group keyrano-content-shell keyrano-faq-page">' .
         keyrano_page_intro('Hilfe &amp; Service', 'Kurze Antworten zu Bestellung, Konto und sicherer Bereitstellung.') .
@@ -120,41 +127,33 @@ function keyrano_faq_content(): string
 function keyrano_contact_content(): string
 {
     return '<!-- wp:group {"className":"keyrano-content-shell","layout":{"type":"constrained"}} --><div class="wp-block-group keyrano-content-shell">' .
-        keyrano_page_intro('Hilfe &amp; Service', 'Bereite deine Anfrage vor, ohne vertrauliche Daten oder Produktschlüssel zu übermitteln.') .
-        '<!-- wp:columns {"className":"keyrano-content-grid"} --><div class="wp-block-columns keyrano-content-grid">' .
-        '<!-- wp:column --><div class="wp-block-column keyrano-content-card"><h2 class="wp-block-heading">Hilfreiche Angaben</h2><ul><li>sichtbare Bestellnummer</li><li>betroffenes Produkt</li><li>kurze Fehlerbeschreibung</li><li>Zeitpunkt des Problems</li></ul></div><!-- /wp:column -->' .
-        '<!-- wp:column --><div class="wp-block-column keyrano-content-card"><h2 class="wp-block-heading">Kontaktkanal</h2><p class="keyrano-placeholder">[Freigegebenen Support-Kontakt ergänzen]</p><p>Ein sicherer Support- und Mail-Workflow ist noch nicht angebunden. Diese Seite sendet keine Nachricht.</p></div><!-- /wp:column -->' .
-        '</div><!-- /wp:columns -->' .
+        keyrano_page_intro('Hilfe &amp; Service', 'Im Kundenkonto stellst du neue Supportanfragen und findest deine bestehenden Fälle mit Nachrichtenverlauf wieder.') .
+        keyrano_help_buttons(wc_get_account_endpoint_url('support'), 'Zum Support', wc_get_account_endpoint_url('lost-password'), 'Passwort vergessen') .
+        '<!-- wp:heading --><h2 class="wp-block-heading">Deine Anfrage</h2><!-- /wp:heading -->' .
+        '<!-- wp:paragraph --><p>Wähle unter „Support“ das passende Thema und bei Fragen zu einer Bestellung den betroffenen Kauf. Beschreibe kurz, was passiert ist.</p><!-- /wp:paragraph -->' .
         '<!-- wp:paragraph {"className":"keyrano-content-notice"} --><p class="keyrano-content-notice"><strong>Sicherheitshinweis:</strong> Teile niemals Passwörter, vollständige Produktschlüssel oder Zahlungsdaten.</p><!-- /wp:paragraph -->' .
         '</div><!-- /wp:group -->';
 }
 
-function keyrano_activation_card(string $platform): string
-{
-    return '<!-- wp:column --><div class="wp-block-column keyrano-content-card keyrano-activation-card"><h2 class="wp-block-heading">' . $platform . '</h2><p class="keyrano-placeholder">[Offizielle Aktivierungsschritte ergänzen]</p><p>Bis zur redaktionellen Freigabe gelten ausschließlich die Hinweise des jeweiligen Plattformanbieters.</p></div><!-- /wp:column -->';
-}
-
 function keyrano_activation_content(): string
 {
-    $platforms = ['Steam', 'Epic Games', 'EA App', 'Ubisoft Connect', 'Battle.net', 'Microsoft / Xbox', 'PlayStation', 'Nintendo'];
-    $cards = '';
-    foreach ($platforms as $platform) {
-        $cards .= keyrano_activation_card($platform);
-    }
-
     return '<!-- wp:group {"className":"keyrano-content-shell","layout":{"type":"constrained"}} --><div class="wp-block-group keyrano-content-shell">' .
-        keyrano_page_intro('Hilfe &amp; Service', 'Wähle die passende Plattform. Verbindliche Schritte werden erst nach fachlicher Prüfung veröffentlicht.') .
-        '<!-- wp:columns {"className":"keyrano-content-grid keyrano-activation-grid"} --><div class="wp-block-columns keyrano-content-grid keyrano-activation-grid">' . $cards . '</div><!-- /wp:columns -->' .
+        keyrano_page_intro('Hilfe &amp; Service', 'Welche Plattform und Region für deinen Schlüssel vorgesehen sind, steht beim Produkt. Entscheidend sind diese Angaben, nicht der Name des Spiels oder Programms allein.') .
+        '<!-- wp:heading --><h2 class="wp-block-heading">Von deinem Kauf zur Aktivierung</h2><!-- /wp:heading -->' .
+        '<!-- wp:list {"ordered":true} --><ol class="wp-block-list"><!-- wp:list-item --><li>Öffne in „Meine Käufe“ den passenden Kauf und wähle „Key anzeigen“, sobald der Schlüssel bereitsteht.</li><!-- /wp:list-item -->' .
+        '<!-- wp:list-item --><li>Nutze das Konto und die offizielle Website oder App der ausgewiesenen Plattform. Folge dort der Anleitung zur Einlösung.</li><!-- /wp:list-item -->' .
+        '<!-- wp:list-item --><li>Falls die Aktivierung scheitert, beschreibe die Fehlermeldung im Supportfall und lass den Schlüssel weg.</li><!-- /wp:list-item --></ol><!-- /wp:list -->' .
+        keyrano_help_buttons(wc_get_account_endpoint_url('meine-kaeufe'), 'Meine Käufe öffnen', wc_get_account_endpoint_url('support'), 'Zum Support') .
         '</div><!-- /wp:group -->';
 }
 
 function keyrano_order_status_content(): string
 {
-    $account_url = esc_url(home_url('/my-account/meine-kaeufe/'));
-
     return '<!-- wp:group {"className":"keyrano-content-shell","layout":{"type":"constrained"}} --><div class="wp-block-group keyrano-content-shell">' .
-        keyrano_page_intro('Hilfe &amp; Service', 'Deinen persönlichen Bestellstatus findest du ausschließlich im geschützten Kundenkonto.') .
-        '<!-- wp:group {"className":"keyrano-content-card keyrano-status-guide","layout":{"type":"constrained"}} --><div class="wp-block-group keyrano-content-card keyrano-status-guide"><h2 class="wp-block-heading">So findest du deinen Kauf</h2><ol><li>Melde dich unter „Mein Konto“ an.</li><li>Öffne „Meine Käufe“.</li><li>Wähle den gewünschten Kauf, um den aktuellen sicheren Status zu sehen.</li></ol><!-- wp:buttons --><div class="wp-block-buttons"><!-- wp:button --><div class="wp-block-button"><a class="wp-block-button__link wp-element-button" href="' . $account_url . '">Meine Käufe öffnen</a></div><!-- /wp:button --></div><!-- /wp:buttons --></div><!-- /wp:group -->' .
+        keyrano_page_intro('Hilfe &amp; Service', 'Unter „Meine Käufe“ siehst du den aktuellen Status. Öffne die Kaufdetails, um einen verfügbaren Key anzuzeigen oder deine Rechnung herunterzuladen.') .
+        keyrano_help_buttons(wc_get_account_endpoint_url('meine-kaeufe'), 'Meine Käufe öffnen', wc_get_account_endpoint_url('kauf-hinzufuegen'), 'Gastkauf hinzufügen') .
+        '<!-- wp:heading --><h2 class="wp-block-heading">Dein Gastkauf fehlt?</h2><!-- /wp:heading -->' .
+        '<!-- wp:paragraph --><p>Wenn du für einen Gastkauf einen Kaufcode erhalten hast, kannst du ihn unter „Kauf hinzufügen“ deinem Konto zuordnen. Gib den Code nur im geschützten Kundenkonto ein.</p><!-- /wp:paragraph -->' .
         '<!-- wp:paragraph {"className":"keyrano-content-notice"} --><p class="keyrano-content-notice">Es gibt keine öffentliche Suche per Bestellnummer oder E-Mail-Adresse. So bleiben Bestelldaten vor fremdem Zugriff geschützt.</p><!-- /wp:paragraph -->' .
         '</div><!-- /wp:group -->';
 }
@@ -208,11 +207,10 @@ function keyrano_ensure_pages(): array
             continue;
         }
 
-        if ((string) $existing->post_content !== $page['content'] || (string) $existing->post_title !== $page['title']) {
+        if ((string) $existing->post_content !== $page['content']) {
             $updated = wp_update_post([
                 'ID' => $existing->ID,
                 'post_content' => $page['content'],
-                'post_title' => $page['title'],
             ], true);
             if (is_wp_error($updated)) {
                 throw new RuntimeException('Could not update KeyRaNo page: ' . $slug);
