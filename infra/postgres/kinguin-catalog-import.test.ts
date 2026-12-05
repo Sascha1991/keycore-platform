@@ -230,6 +230,95 @@ describe.skipIf(!databaseUrl)(
           matched: 1,
           items: [{ id: "synthetic-catalog-52", review: 1 }],
         });
+        const unknownRegion = { regionId: 4, regionalLimitations: "Other" };
+        products.push(
+          { ...fixture(53), ...unknownRegion, name: "Title check EU" },
+          { ...fixture(54), ...unknownRegion, name: "Title check global" },
+          {
+            ...fixture(55),
+            ...unknownRegion,
+            name: "Title check Globalization EUROPE",
+          },
+          {
+            ...fixture(56),
+            ...unknownRegion,
+            name: "Title check Global except Germany",
+          },
+          {
+            ...fixture(57),
+            ...unknownRegion,
+            name: "Title check Global",
+            countryLimitation: ["DE"],
+          },
+          {
+            ...fixture(58),
+            regionId: 2,
+            regionalLimitations: "United States",
+            name: "Title check EU conflict",
+          },
+          { ...fixture(59), ...unknownRegion, name: "Title check Non-EU" },
+          {
+            ...fixture(60),
+            activationDetails: undefined,
+            name: "Title check Global missing activation",
+          },
+          {
+            ...fixture(61),
+            ...unknownRegion,
+            activationDetails: "Requires VPN",
+            name: "Title check EU restricted",
+          },
+          {
+            ...fixture(62),
+            ...unknownRegion,
+            name: "Title check Global Not Available in Germany",
+          },
+        );
+        const updated = await importKinguinCatalogLocally(source, url);
+        expect(updated).toMatchObject({
+          status: "SUCCEEDED",
+          metrics: {
+            offersAllowedForGermany: 50,
+            offersBlockedForGermany: 3,
+            offersReviewRequiredForGermany: 9,
+          },
+        });
+        const hints = await review.list({ ...filters, decision: "TITLE_HINT" });
+        expect(hints.matched).toBe(3);
+        expect(hints.items.map((row) => row.id).sort()).toEqual([
+          "synthetic-catalog-53",
+          "synthetic-catalog-54",
+          "synthetic-catalog-60",
+        ]);
+        expect(
+          hints.items.every(
+            (row) => row.decision === "TITLE_HINT" && row.allowed === 0,
+          ),
+        ).toBe(true);
+        expect(
+          await review.list({
+            ...filters,
+            decision: "ALLOWED",
+            search: "Title check",
+          }),
+        ).toMatchObject({ matched: 3 });
+        expect(
+          await review.list({ ...filters, decision: "VERIFIED_ALLOWED" }),
+        ).toMatchObject({ matched: 50 });
+        expect(
+          await review.list({
+            ...filters,
+            decision: "BLOCKED",
+            search: "Title check",
+          }),
+        ).toMatchObject({ matched: 2 });
+        expect(
+          await review.list({
+            ...filters,
+            decision: "REVIEW_REQUIRED",
+            search: "Title check",
+          }),
+        ).toMatchObject({ matched: 5 });
         await db.query(`INSERT INTO catalog_sync_runs(supplier_id, mode, status, started_at)
           SELECT id, 'FULL', 'FAILED', now() + interval '1 minute' FROM suppliers WHERE supplier_code = 'kinguin'`);
         expect(await review.list(filters)).toMatchObject({

@@ -109,7 +109,8 @@ import { renderAdminReportPdf } from "./admin-report-pdf.js";
 import {
   kinguinReviewCategoryLabel,
   kinguinReviewDecisionLabel,
-  kinguinReviewDecisions,
+  kinguinReviewFilterLabel,
+  kinguinReviewFilters,
   kinguinReviewPageSize,
   kinguinReviewSource,
   kinguinReviewUnclassified,
@@ -3482,7 +3483,7 @@ const kinguinReviewContent = (
       "de",
     ),
   );
-  const filters = `<section class="content-section flush" aria-label="Sandbox-Filter"><form class="product-filter-grid" method="get" action="/admin/catalog"><input type="hidden" name="source" value="${kinguinReviewSource}"><label>Produktname oder Kennung<span class="search-field">${icon("search")}<input type="search" name="search" maxlength="120" value="${escapeHtml(query.search)}"></span></label><label>Kategorie<select name="category">${option("", "Alle Kategorien", query.category)}${[...categories, kinguinReviewUnclassified].map((slug) => option(slug, kinguinReviewCategoryLabel(slug), query.category)).join("")}</select></label><label>Deutschland-Eignung<select name="decision">${option("", "Alle Entscheidungen", query.decision)}${kinguinReviewDecisions.map((value) => option(value, kinguinReviewDecisionLabel(value), query.decision)).join("")}</select></label><div class="filter-actions"><button type="submit">Anwenden</button><a class="reset-link" href="${base}">Zurücksetzen</a></div></form></section>`;
+  const filters = `<section class="content-section flush" aria-label="Sandbox-Filter"><form class="product-filter-grid" method="get" action="/admin/catalog"><input type="hidden" name="source" value="${kinguinReviewSource}"><label>Produktname oder Kennung<span class="search-field">${icon("search")}<input type="search" name="search" maxlength="120" value="${escapeHtml(query.search)}"></span></label><label>Kategorie<select name="category">${option("", "Alle Kategorien", query.category)}${[...categories, kinguinReviewUnclassified].map((slug) => option(slug, kinguinReviewCategoryLabel(slug), query.category)).join("")}</select></label><label>Deutschland-Eignung<select name="decision">${option("", "Alle Entscheidungen", query.decision)}${kinguinReviewFilters.map((value) => option(value, kinguinReviewFilterLabel(value), query.decision)).join("")}</select></label><div class="filter-actions"><button type="submit">Anwenden</button><a class="reset-link" href="${base}">Zurücksetzen</a></div></form></section>`;
   const rows = result.items
     .map((row) => {
       const categoryLinks =
@@ -3496,6 +3497,7 @@ const kinguinReviewContent = (
               .join("");
       const tone = {
         ALLOWED: "active",
+        TITLE_HINT: "info",
         BLOCKED: "failed",
         REVIEW_REQUIRED: "warning",
         DISABLED: "disabled",

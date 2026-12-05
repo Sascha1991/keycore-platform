@@ -1,6 +1,5 @@
 import {
   AdminAccessError,
-  germanyCompatibilityDecisions,
   type GermanyCompatibilityDecision,
 } from "../../packages/platform/src/contracts.js";
 
@@ -8,15 +7,22 @@ export const kinguinReviewSource = "kinguin-sandbox";
 export const kinguinReviewPageSize = 25;
 export const kinguinReviewUnclassified = "unclassified";
 
-export const kinguinReviewDecisions = [
-  ...germanyCompatibilityDecisions,
+export type KinguinReviewDecision =
+  GermanyCompatibilityDecision | "TITLE_HINT" | "UNASSESSED";
+export const kinguinReviewFilters = [
+  "ALLOWED",
+  "VERIFIED_ALLOWED",
+  "TITLE_HINT",
+  "BLOCKED",
+  "REVIEW_REQUIRED",
+  "DISABLED",
   "UNASSESSED",
-] as const;
-export type KinguinReviewDecision = GermanyCompatibilityDecision | "UNASSESSED";
+] as const satisfies readonly (KinguinReviewDecision | "VERIFIED_ALLOWED")[];
+type KinguinReviewFilter = (typeof kinguinReviewFilters)[number];
 
 export interface KinguinReviewQuery {
   readonly category: string;
-  readonly decision: KinguinReviewDecision | "";
+  readonly decision: KinguinReviewFilter | "";
   readonly page: number;
   readonly search: string;
 }
@@ -72,7 +78,7 @@ export const parseKinguinReviewQuery = (
     /[\u0000-\u001f]/u.test(search) ||
     (category !== "" && !/^[a-z0-9][a-z0-9-]{0,95}$/u.test(category)) ||
     (decision !== "" &&
-      !kinguinReviewDecisions.some((value) => value === decision)) ||
+      !kinguinReviewFilters.some((value) => value === decision)) ||
     !/^[1-9][0-9]{0,3}$/u.test(page)
   )
     throw new AdminAccessError("ADMIN_INPUT_INVALID");
@@ -89,11 +95,21 @@ export const kinguinReviewDecisionLabel = (
 ): string =>
   ({
     ALLOWED: "Für Deutschland geeignet",
+    TITLE_HINT: "Für Deutschland (Titelhinweis)",
     BLOCKED: "Für Deutschland gesperrt",
     REVIEW_REQUIRED: "Prüfung erforderlich",
     DISABLED: "Deaktiviert",
     UNASSESSED: "Ohne Angebot",
   })[decision];
+
+export const kinguinReviewFilterLabel = (
+  filter: KinguinReviewFilter,
+): string => {
+  if (filter === "ALLOWED") return "Für Deutschland (inkl. Titelhinweise)";
+  if (filter === "VERIFIED_ALLOWED") return "Für Deutschland bestätigt";
+  if (filter === "TITLE_HINT") return "Nur EU-/Global-Titelhinweise";
+  return kinguinReviewDecisionLabel(filter);
+};
 
 const categoryLabels: Readonly<Record<string, string>> = {
   games: "Spiele",

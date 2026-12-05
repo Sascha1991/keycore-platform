@@ -124,6 +124,11 @@ That view has its own search, category and Germany eligibility filters.
 Product-level eligibility reflects the current offers: any allowed offer is
 enough for the Germany filter, otherwise a pending review takes precedence
 over explicit blocks. Individual decision counts are shown in each row.
+The Sandbox review filter can additionally include standalone `EU` or
+`Global` title hints for unverified products. Explicit restrictions or
+contradictory structured evidence take precedence. Title hints are labeled
+separately, can be filtered out and never change persisted offer decisions
+or unlock storefront publication, checkout or procurement.
 Only a completed full snapshot is shown; a running or failed latest import
 does not expose partially refreshed rows.
 
