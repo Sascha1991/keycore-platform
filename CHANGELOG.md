@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Refreshed the responsive KeyRaNo customer account, prioritizing purchases
+  and support. Purchase details distinguish key and invoice access; customers
+  can reopen their case directly after creating it or sending a reply.
+
 - Improved the responsive product detail, cart and checkout layouts. Known
   product facts are grouped by the price, cart and checkout show the current
   purchase step, and the block checkout identifies test payments in staging.

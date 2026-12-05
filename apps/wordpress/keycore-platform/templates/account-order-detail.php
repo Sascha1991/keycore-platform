@@ -69,7 +69,7 @@
                     <input type="hidden" name="action" value="keyrano_invoice">
                     <input type="hidden" name="order_id" value="<?php echo esc_attr((string) $order['orderId']); ?>">
                     <?php wp_nonce_field('keyrano_invoice_' . (string) $order['orderId'], '_wpnonce', false, true); ?>
-                    <button type="submit" class="button"><?php echo esc_html__('Rechnung herunterladen', 'keycore-platform'); ?></button>
+                    <button type="submit" class="button keyrano-button keyrano-button--secondary"><?php echo esc_html__('Rechnung herunterladen', 'keycore-platform'); ?></button>
                 </form>
             <?php else : ?>
                 <h3 id="keyrano-invoice-heading"><?php echo esc_html__('Noch nicht verfügbar', 'keycore-platform'); ?></h3>

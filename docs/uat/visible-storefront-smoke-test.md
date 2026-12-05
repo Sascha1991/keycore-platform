@@ -42,7 +42,17 @@ For changes to the storefront shell, repeat the registered, guest, failed and
 cancelled checkouts in [Staging Storefront End-to-End Journeys](../staging-storefront-end-to-end.md).
 Check secure key access again on a **newly created** purchase after confirmed
 test fulfillment. The pre-seeded key and invoice fixtures do not cover the
-delivery of new orders.
+delivery of new orders. Download the freshly issued synthetic invoice PDF;
+verify that a different customer sees neither key nor invoice actions.
+
+On desktop and narrow mobile widths, verify that the account sign-in is
+readable and the account navigation leads with the overview, purchases and
+support. Open a purchase and check that its parent navigation stays active.
+In Support, verify that existing cases are above the new request form.
+Create a synthetic account inquiry, note its short reference, and open the
+case from the confirmation. Send a reply and reopen the same case. Check that
+the list, confirmation and detail agree on the reference, that the history
+contains both messages, and that a second customer cannot open the case.
 
 ## Execution Record
 

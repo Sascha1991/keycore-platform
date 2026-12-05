@@ -19,6 +19,8 @@ final class Plugin
         add_action('init', [$account, 'register_endpoints']);
         add_action('init', [$publisher, 'maybe_sync'], 20);
         add_filter('woocommerce_account_menu_items', [$account, 'menu_items']);
+        add_filter('woocommerce_account_menu_item_classes', [$account, 'menu_item_classes'], 10, 2);
+        add_action('woocommerce_account_dashboard', [$account, 'render_dashboard_links']);
         add_action('woocommerce_account_meine-kaeufe_endpoint', [$account, 'render_orders']);
         add_action('woocommerce_account_kauf-details_endpoint', [$account, 'render_order_detail']);
         add_action('woocommerce_account_kauf-hinzufuegen_endpoint', [$account, 'render_claim_shell']);
@@ -153,6 +155,16 @@ final class Plugin
             'WAITING_FOR_INTERNAL' => __('Wird intern geprüft', 'keycore-platform'),
         ];
         return $labels[$value] ?? __('Supportanfrage', 'keycore-platform');
+    }
+
+    public static function support_status_tone(string $status): string
+    {
+        return match ($status) {
+            'RESOLVED' => 'positive',
+            'WAITING_FOR_CUSTOMER' => 'pending',
+            'OPEN', 'IN_PROGRESS', 'WAITING_FOR_INTERNAL' => 'active',
+            default => 'neutral',
+        };
     }
 
     public static function money_label(string $amount_minor, string $currency): string
