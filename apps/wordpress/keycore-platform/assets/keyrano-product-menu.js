@@ -7,8 +7,10 @@ for (const menu of document.querySelectorAll(".keyrano-product-menu")) {
   const roots = [...panel.querySelectorAll("[data-mega-root]")];
   const categories = [...panel.querySelectorAll("[data-mega-category]")];
   const activeCategory = () => categories.find((category) => !category.hidden);
-  const activeRoot = () => roots.find((root) => root.classList.contains("is-selected"));
-  const activeBranch = () => activeCategory()?.querySelector("[data-mega-branch].is-selected");
+  const activeRoot = () =>
+    roots.find((root) => root.classList.contains("is-selected"));
+  const activeBranch = () =>
+    activeCategory()?.querySelector("[data-mega-branch].is-selected");
 
   function chooseBranch(category, id) {
     for (const link of category.querySelectorAll("[data-mega-branch]")) {
@@ -25,7 +27,8 @@ for (const menu of document.querySelectorAll(".keyrano-product-menu")) {
     for (const root of roots) {
       const selected = root.dataset.megaRoot === id;
       root.classList.toggle("is-selected", selected);
-      if (!root.hasAttribute("data-mega-leaf")) root.setAttribute("aria-expanded", String(selected));
+      if (!root.hasAttribute("data-mega-leaf"))
+        root.setAttribute("aria-expanded", String(selected));
     }
     for (const category of categories) {
       category.hidden = category.dataset.megaCategory !== id;
@@ -33,9 +36,16 @@ for (const menu of document.querySelectorAll(".keyrano-product-menu")) {
   }
 
   for (const category of categories) {
-    chooseBranch(category, category.querySelector('[data-mega-content][data-mega-initial="true"]').dataset.megaContent);
+    chooseBranch(
+      category,
+      category.querySelector('[data-mega-content][data-mega-initial="true"]')
+        .dataset.megaContent,
+    );
   }
-  chooseRoot(categories.find((category) => category.dataset.megaInitial === "true")?.dataset.megaCategory);
+  chooseRoot(
+    categories.find((category) => category.dataset.megaInitial === "true")
+      ?.dataset.megaCategory,
+  );
   panel.classList.add("is-enhanced");
 
   panel.addEventListener("pointerover", (event) => {
@@ -43,17 +53,25 @@ for (const menu of document.querySelectorAll(".keyrano-product-menu")) {
     const root = event.target.closest("[data-mega-root]");
     const branch = event.target.closest("[data-mega-branch]");
     if (root) chooseRoot(root.dataset.megaRoot);
-    if (branch) chooseBranch(branch.closest("[data-mega-category]"), branch.dataset.megaBranch);
+    if (branch)
+      chooseBranch(
+        branch.closest("[data-mega-category]"),
+        branch.dataset.megaBranch,
+      );
   });
 
   panel.addEventListener("click", (event) => {
     const back = event.target.closest("[data-mega-back]");
     if (back) {
       panel.dataset.megaLevel = back.dataset.megaBack;
-      (back.dataset.megaBack === "root" ? activeRoot() : activeBranch())?.focus();
+      (back.dataset.megaBack === "root"
+        ? activeRoot()
+        : activeBranch()
+      )?.focus();
       return;
     }
-    if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
+    if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey)
+      return;
 
     const root = event.target.closest("[data-mega-root]:not([data-mega-leaf])");
     const branch = event.target.closest("[data-mega-branch]");
@@ -68,7 +86,9 @@ for (const menu of document.querySelectorAll(".keyrano-product-menu")) {
       chooseBranch(category, branch.dataset.megaBranch);
       if (mobile.matches) panel.dataset.megaLevel = "content";
       if (mobile.matches || event.detail === 0) {
-        category.querySelector("[data-mega-content]:not([hidden]) a")?.focus({ preventScroll: true });
+        category
+          .querySelector("[data-mega-content]:not([hidden]) a")
+          ?.focus({ preventScroll: true });
       }
     } else if (event.target.closest("a")) {
       menu.open = false;
