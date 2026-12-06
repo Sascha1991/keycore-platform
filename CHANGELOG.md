@@ -3,8 +3,8 @@
 ## Unreleased
 
 - Organize the KeyRaNo Products menu into categories, subcategories and
-  platform links, with step-by-step navigation on mobile and the existing
-  read-only Kinguin filters on Staging.
+  platform links, with step-by-step navigation on mobile. Read-only Staging
+  preview filters appear in the matching catalog categories.
 
 - Added the optional KeyRaNo Coming-soon page for 24 December 2026, with a
   live countdown, a manual WordPress switch and authorized shop preview.

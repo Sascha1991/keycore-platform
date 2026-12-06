@@ -25,6 +25,7 @@ require_once KEYRANO_PLUGIN_DIR . '/includes/class-keyrano-coming-soon.php';
 require_once KEYRANO_PLUGIN_DIR . '/includes/class-keyrano-invoice-document.php';
 require_once KEYRANO_PLUGIN_DIR . '/includes/class-keyrano-publisher.php';
 require_once KEYRANO_PLUGIN_DIR . '/includes/class-keyrano-account.php';
+require_once KEYRANO_PLUGIN_DIR . '/includes/class-keyrano-product-menu.php';
 require_once KEYRANO_PLUGIN_DIR . '/includes/class-keyrano-storefront.php';
 require_once KEYRANO_PLUGIN_DIR . '/includes/class-keyrano-kinguin-preview.php';
 require_once KEYRANO_PLUGIN_DIR . '/includes/class-keyrano-plugin.php';

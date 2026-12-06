@@ -21,6 +21,8 @@ final class Storefront
         $categories = self::categories();
         $sandbox = 'staging' === wp_get_environment_type();
         $preview_facets ??= $sandbox ? Kinguin_Preview::menu_facets() : [];
+        $selected = $sandbox && is_string($_GET['keyrano_kinguin_preview'] ?? null) ? $_GET['keyrano_kinguin_preview'] : null;
+        $menu_categories = Product_Menu::build($categories, $sandbox ? $preview_facets : [], $selected);
         $query = is_search() && 'product' === get_query_var('post_type') ? get_search_query(false) : '';
         $account_url = wc_get_page_permalink('myaccount');
         $cart_url = wc_get_cart_url();
@@ -65,7 +67,6 @@ final class Storefront
             </div>
             <div class="keyrano-shop-bar">
                 <nav class="keyrano-shop-nav" aria-label="<?php esc_attr_e('Shop-Navigation', 'keycore-platform'); ?>">
-                    <?php $menu_categories = $sandbox ? [...$categories, self::preview_category($preview_facets)] : $categories; ?>
                     <?php require KEYRANO_PLUGIN_DIR . '/templates/storefront-product-menu.php'; ?>
                     <div class="keyrano-category-links">
                         <a href="<?php echo esc_url($catalog_url); ?>"><?php esc_html_e('Alle Produkte', 'keycore-platform'); ?></a>
@@ -210,6 +211,7 @@ final class Storefront
                 $items[] = [
                     'id' => (string) $id,
                     'term_id' => $id,
+                    'slug' => (string) $term->slug,
                     'url' => $url,
                     'name' => $term->name,
                     'current' => $current,
@@ -220,45 +222,6 @@ final class Storefront
             return $items;
         };
         return $build(0);
-    }
-
-    private static function preview_category(array $facets): array
-    {
-        $sections = [];
-        $all_url = Kinguin_Preview::url();
-        foreach (Kinguin_Preview::groups() as $group => $label) {
-            $entries = [];
-            foreach ($facets as $facet) {
-                if ($facet['group'] === $group) {
-                    $entries[] = [
-                        'url' => Kinguin_Preview::url($facet['slug']),
-                        'name' => $facet['label'],
-                        'count' => (int) $facet['count'],
-                        'current' => false,
-                        'children' => [],
-                    ];
-                }
-            }
-            if ([] !== $entries) {
-                $sections[] = [
-                    'id' => 'kinguin-' . strtolower($group),
-                    'url' => $all_url,
-                    'name' => $label,
-                    'current' => false,
-                    'active' => false,
-                    'children' => $entries,
-                ];
-            }
-        }
-        return [
-            'id' => 'kinguin-preview',
-            'url' => $all_url,
-            'name' => __('Kinguin-Vorschau', 'keycore-platform'),
-            'current' => false,
-            'active' => false,
-            'children' => $sections,
-            'preview' => true,
-        ];
     }
 
     private static function shop_url(): string
