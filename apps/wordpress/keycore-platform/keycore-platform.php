@@ -21,6 +21,7 @@ define('KEYRANO_PLUGIN_DIR', __DIR__);
 require_once KEYRANO_PLUGIN_DIR . '/includes/class-keyrano-bridge.php';
 require_once KEYRANO_PLUGIN_DIR . '/includes/class-keyrano-bridge-client.php';
 require_once KEYRANO_PLUGIN_DIR . '/includes/class-keyrano-maintenance.php';
+require_once KEYRANO_PLUGIN_DIR . '/includes/class-keyrano-coming-soon.php';
 require_once KEYRANO_PLUGIN_DIR . '/includes/class-keyrano-invoice-document.php';
 require_once KEYRANO_PLUGIN_DIR . '/includes/class-keyrano-publisher.php';
 require_once KEYRANO_PLUGIN_DIR . '/includes/class-keyrano-account.php';
