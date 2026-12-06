@@ -65,6 +65,7 @@ final class Plugin
 
     public static function assets(): void
     {
+        $menu_path = KEYRANO_PLUGIN_DIR . '/assets/keyrano-product-menu.js';
         wp_enqueue_style(
             'keyrano-storefront',
             plugins_url('assets/keyrano.css', KEYRANO_PLUGIN_FILE),
@@ -75,7 +76,7 @@ final class Plugin
             'keyrano-product-menu',
             plugins_url('assets/keyrano-product-menu.js', KEYRANO_PLUGIN_FILE),
             [],
-            KEYCORE_PLATFORM_VERSION,
+            is_file($menu_path) ? (string) filemtime($menu_path) : KEYCORE_PLATFORM_VERSION,
             true
         );
     }
