@@ -23,6 +23,7 @@ putenv('KEYRANO_STAGING_ORIGIN=https://staging.keyrano.de');
 putenv('KEYRANO_STAGING_BRIDGE_SECRET=staging-wordpress-test-secret-at-least-32-bytes');
 
 function add_action(string $name, mixed $callback, int $priority = 10): void { $GLOBALS['keyrano_test_actions'][] = $name; }
+function remove_action(string $name, callable|array $callback, int $priority = 10): void { $GLOBALS['keyrano_removed_actions'][] = [$name, $callback, $priority]; }
 function add_filter(string $name, mixed $callback, int $priority = 10, int $accepted_args = 1): void {
     $GLOBALS['keyrano_test_filters'][] = $name;
     $GLOBALS['keyrano_test_filter_callbacks'][$name] = compact('callback', 'priority', 'accepted_args');
@@ -33,6 +34,8 @@ function sanitize_text_field(string $value): string { return trim(strip_tags($va
 function wp_kses_post(string $value): string { return strip_tags($value, '<p><strong><em>'); }
 function wp_get_environment_type(): string { return $GLOBALS['keyrano_test_environment'] ?? 'staging'; }
 function wp_doing_cron(): bool { return false; }
+function wp_doing_ajax(): bool { return $GLOBALS['keyrano_test_ajax'] ?? false; }
+function wp_send_json_error(mixed $value, int $status): void { $GLOBALS['keyrano_ajax_error'] = [$value, $status]; }
 function status_header(int $status): void { $GLOBALS['keyrano_http_status'] = $status; }
 function nocache_headers(): void { $GLOBALS['keyrano_nocache'] = true; }
 function get_transient(string $name): false { return false; }
@@ -41,6 +44,8 @@ function __(string $value, string $domain): string { return $value; }
 function plugins_url(string $path, string $file): string { return '/plugins/keycore-platform/' . $path; }
 function wp_enqueue_style(string $handle, string $src, array $deps, string $version): void {}
 function home_url(string $path = ''): string { return 'https://staging.keyrano.de' . $path; }
+function wp_login_url(string $redirect = ''): string { return '/wp-login.php?redirect_to=' . rawurlencode($redirect); }
+function current_user_can(string $capability): bool { return in_array($capability, $GLOBALS['keyrano_test_capabilities'] ?? [], true); }
 function add_query_arg(string $key, string $value, string $url): string { return $url . (str_contains($url, '?') ? '&' : '?') . http_build_query([$key => $value]); }
 function wp_strip_all_tags(string $text): string { return strip_tags(preg_replace('/<(script|style)\b[^>]*>.*?<\/\1>/is', '', $text) ?? ''); }
 function wpautop(string $text): string { return '<p>' . str_replace("\n\n", '</p><p>', $text) . '</p>'; }
@@ -78,6 +83,7 @@ function get_option(string $name): mixed
         'page_on_front' => 5,
         'show_on_front' => $GLOBALS['keyrano_layout_front'] ?? 'page',
         'site_logo' => $GLOBALS['keyrano_layout_logo'] ?? 0,
+        'keyrano_coming_soon_enabled' => $GLOBALS['keyrano_test_coming_soon'] ?? '0',
     ][$name] ?? false;
 }
 function get_theme_mod(string $name): int { return 0; }
@@ -167,6 +173,17 @@ function is_wp_error(mixed $value): bool { return false; }
 function wp_remote_retrieve_response_code(array $response): int { return (int) $response['response']['code']; }
 function wp_remote_retrieve_body(array $response): string { return (string) $response['body']; }
 function wp_remote_retrieve_header(array $response, string $name): string { return (string) ($response['headers'][strtolower($name)] ?? ''); }
+
+class WP_REST_Request
+{
+    public function __construct(private string $route) {}
+    public function get_route(): string { return $this->route; }
+}
+class WP_REST_Server {}
+class WP_Error
+{
+    public function __construct(public string $code, public string $message, public array $data) {}
+}
 
 class WC_Payment_Gateway
 {
@@ -350,6 +367,43 @@ function assert_true(bool $condition, string $message): void
 {
     if (! $condition) { fwrite(STDERR, $message . PHP_EOL); exit(1); }
 }
+
+$coming_soon = \KeyRaNo\Storefront\Coming_Soon::class;
+$coming_soon_filter = $GLOBALS['keyrano_test_filter_callbacks']['rest_pre_dispatch'];
+$rest_server = new WP_REST_Server();
+$store_request = new WP_REST_Request('/wc/store/v1/checkout');
+assert_true(! $coming_soon::enabled() && null === $coming_soon::guard_store_api(null, $rest_server, $store_request), 'Coming-soon is not opt-in');
+assert_true(3 === $coming_soon_filter['accepted_args'] && 0 === $coming_soon_filter['priority'], 'Store API guard is not registered early');
+assert_true('0' === $coming_soon::sanitize_enabled(['1']) && '1' === $coming_soon::sanitize_enabled('1'), 'Coming-soon option is not a strict switch');
+$GLOBALS['keyrano_test_coming_soon'] = '1';
+$error = $coming_soon::guard_store_api(null, $rest_server, $store_request);
+assert_true($error instanceof WP_Error && 503 === $error->data['status'], 'Coming-soon did not block the public storefront API');
+assert_true($coming_soon::guard_store_api(null, $rest_server, new WP_REST_Request('/wp/v2/pages')) instanceof WP_Error, 'Public page content is accessible during Coming-soon');
+assert_true('existing' === $coming_soon::guard_store_api('existing', $rest_server, new WP_REST_Request('/wc/v3/orders')), 'Coming-soon interferes with authenticated integration routes');
+$GLOBALS['keyrano_test_ajax'] = true;
+$_REQUEST['action'] = 'woocommerce_checkout';
+$coming_soon::guard_shop_ajax();
+assert_true(503 === ($GLOBALS['keyrano_ajax_error'][1] ?? null), 'Direct WooCommerce AJAX checkout is not held');
+unset($GLOBALS['keyrano_test_ajax'], $GLOBALS['keyrano_ajax_error'], $_REQUEST['action']);
+$coming_soon::protect_early_shop_actions();
+assert_true(in_array(['wp_loaded', ['WC_Form_Handler', 'checkout_action'], 20], $GLOBALS['keyrano_removed_actions'], true), 'Coming-soon did not prevent early WooCommerce checkout form processing');
+$GLOBALS['keyrano_test_capabilities'] = ['read'];
+assert_true(! $coming_soon::can_preview(), 'A regular customer can bypass Coming-soon');
+$GLOBALS['keyrano_test_capabilities'] = [$coming_soon::PREVIEW_CAPABILITY];
+assert_true($coming_soon::can_preview() && null === $coming_soon::guard_store_api(null, $rest_server, $store_request), 'Explicit developer preview is not allowed');
+$GLOBALS['keyrano_test_capabilities'] = ['manage_options'];
+assert_true($coming_soon::can_preview(), 'WordPress admins cannot access the shop preview');
+$removed_forms = count($GLOBALS['keyrano_removed_actions']);
+$coming_soon::protect_early_shop_actions();
+assert_true($removed_forms === count($GLOBALS['keyrano_removed_actions']), 'Authorized preview disables normal WooCommerce actions');
+unset($GLOBALS['keyrano_test_capabilities'], $GLOBALS['keyrano_test_coming_soon']);
+ob_start();
+require __DIR__ . '/../templates/storefront-coming-soon.php';
+$coming_soon_html = (string) ob_get_clean();
+assert_true(str_contains($coming_soon_html, '2026-12-24T00:00:00+01:00') && str_contains($coming_soon_html, '>24.12.2026</time>'), 'Launch date or Berlin time is wrong');
+assert_true(str_contains($coming_soon_html, 'keyrano-coming-soon-logo.webp') && 4 === substr_count($coming_soon_html, 'data-countdown-value'), 'Coming-soon design is missing the logo or countdown');
+assert_true(str_contains($coming_soon_html, 'Admin-Login') && str_contains($coming_soon_html, '/wp-login.php?redirect_to=https%3A%2F%2Fstaging.keyrano.de%2F'), 'Admin link does not use WordPress login and a fixed shop return URL');
+assert_true(! str_contains($coming_soon_html, 'add-to-cart') && ! str_contains($coming_soon_html, 'http-equiv="refresh"'), 'Coming-soon template opens the shop or allows a purchase');
 
 $header_filter = $GLOBALS['keyrano_test_filter_callbacks']['render_block_core/template-part']['callback'];
 $title_filter = $GLOBALS['keyrano_test_filter_callbacks']['render_block_core/query-title']['callback'];

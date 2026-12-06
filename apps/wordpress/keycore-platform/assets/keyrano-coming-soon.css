@@ -1,0 +1,208 @@
+* { box-sizing: border-box; }
+
+html { color-scheme: dark; }
+
+.keyrano-coming-soon {
+  background: radial-gradient(ellipse at 50% 38%, #30104a 0%, #14091f 30%, transparent 68%),
+    radial-gradient(ellipse at 0% 100%, #200b37, transparent 45%), #08050e;
+  color: #f7f4ff;
+  display: flex;
+  flex-direction: column;
+  font-family: Arial, Helvetica, sans-serif;
+  letter-spacing: 0;
+  margin: 0;
+  min-height: 100vh;
+  min-height: 100svh;
+}
+
+.keyrano-coming-soon__header {
+  align-items: center;
+  border-bottom: 1px solid #a85aef35;
+  display: flex;
+  font-size: 13px;
+  font-weight: 700;
+  gap: 12px;
+  justify-content: space-between;
+  padding: 22px clamp(20px, 5%, 72px);
+}
+.keyrano-coming-soon__wordmark { font-size: 16px; }
+.keyrano-coming-soon__wordmark b { color: #d958ff; }
+.keyrano-coming-soon__status {
+  align-items: center;
+  color: #d9b9f7;
+  display: flex;
+  gap: 9px;
+  text-transform: uppercase;
+}
+.keyrano-coming-soon__status i {
+  animation: keyrano-coming-soon-pulse 2s infinite;
+  background: #d461ff;
+  border-radius: 50%;
+  box-shadow: 0 0 15px #d461ff;
+  flex: 0 0 8px;
+  height: 8px;
+  width: 8px;
+}
+
+.keyrano-coming-soon__main {
+  align-items: center;
+  display: flex;
+  flex: 1;
+  justify-content: center;
+  padding: 20px 20px 45px;
+  text-align: center;
+}
+.keyrano-coming-soon__hero { max-width: 850px; width: 100%; }
+.keyrano-coming-soon__logo { margin: -10px auto 0; }
+.keyrano-coming-soon__logo img {
+  display: block;
+  filter: drop-shadow(0 0 22px #ad22ff24);
+  height: auto;
+  margin: auto;
+  mix-blend-mode: screen;
+  width: min(100%, 620px);
+}
+.keyrano-coming-soon__eyebrow {
+  align-items: center;
+  color: #d9a8ff;
+  display: flex;
+  font-size: 13px;
+  font-weight: 700;
+  gap: 12px;
+  justify-content: center;
+  margin: 0 auto 14px;
+  text-transform: uppercase;
+}
+.keyrano-coming-soon__eyebrow::before,
+.keyrano-coming-soon__eyebrow::after {
+  background: linear-gradient(90deg, transparent, #d06aff);
+  content: "";
+  height: 1px;
+  width: 36px;
+}
+.keyrano-coming-soon__eyebrow::after { transform: rotate(180deg); }
+.keyrano-coming-soon__headline {
+  font-size: 64px;
+  font-weight: 900;
+  line-height: 1.04;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.keyrano-coming-soon__headline strong {
+  background: linear-gradient(90deg, #f4caff, #bd50ff, #e593ff);
+  background-clip: text;
+  color: transparent;
+  display: block;
+}
+.keyrano-coming-soon__intro {
+  color: #c4bbcf;
+  font-size: 18px;
+  line-height: 1.65;
+  margin: 18px auto 24px;
+  max-width: 590px;
+}
+.keyrano-coming-soon__release {
+  align-items: center;
+  background: #1a0e29;
+  border: 1px solid #9858c9;
+  border-radius: 8px;
+  box-shadow: 0 0 24px #7424cf25;
+  display: inline-flex;
+  gap: 12px;
+  padding: 12px 20px;
+}
+.keyrano-coming-soon__release small {
+  color: #d3b2ed;
+  font-size: 12px;
+  text-transform: uppercase;
+}
+.keyrano-coming-soon__release time {
+  color: #fff;
+  font-size: 19px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.keyrano-coming-soon__countdown {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  margin: 24px auto 18px;
+  max-width: 520px;
+}
+.keyrano-coming-soon__tile {
+  background: linear-gradient(145deg, #21132f, #100b19);
+  border: 1px solid #7845a67a;
+  border-radius: 8px;
+  box-shadow: 0 0 24px #a600ff0d;
+  padding: 17px 6px 14px;
+}
+.keyrano-coming-soon__number {
+  display: block;
+  font-size: 44px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 800;
+  line-height: 1.1;
+}
+.keyrano-coming-soon__label {
+  color: #d4b8ec;
+  display: block;
+  font-size: 12px;
+  margin-top: 7px;
+  text-transform: uppercase;
+}
+.keyrano-coming-soon__return {
+  color: #b7a8c6;
+  font-size: 15px;
+  line-height: 1.6;
+  margin: 24px auto 0;
+}
+.keyrano-coming-soon__return strong { color: #f1d5ff; }
+.keyrano-coming-soon__foot {
+  align-items: center;
+  border-top: 1px solid #a85aef35;
+  color: #af9bbf;
+  display: flex;
+  flex-wrap: wrap;
+  font-size: 13px;
+  gap: 4px 18px;
+  justify-content: center;
+  padding: 14px 20px;
+  text-align: center;
+}
+.keyrano-coming-soon__admin {
+  align-items: center;
+  color: #c8abde;
+  display: inline-flex;
+  min-height: 34px;
+  text-underline-offset: 3px;
+}
+.keyrano-coming-soon__admin:is(:hover, :focus-visible) { color: #ffffff; }
+.keyrano-coming-soon__admin:focus-visible { outline: 2px solid #d958ff; outline-offset: 3px; }
+
+@keyframes keyrano-coming-soon-pulse {
+  50% { box-shadow: 0 0 6px #d461ff; opacity: .5; }
+}
+@media (max-width: 760px) {
+  .keyrano-coming-soon__headline { font-size: 48px; }
+  .keyrano-coming-soon__number { font-size: 36px; }
+}
+@media (max-width: 450px) {
+  .keyrano-coming-soon__header { font-size: 11px; padding: 18px 16px; }
+  .keyrano-coming-soon__status { gap: 6px; }
+  .keyrano-coming-soon__main { padding-top: 30px; }
+  .keyrano-coming-soon__logo { margin: 0 auto 10px; }
+  .keyrano-coming-soon__headline { font-size: 34px; }
+  .keyrano-coming-soon__intro { font-size: 16px; }
+  .keyrano-coming-soon__countdown { gap: 7px; }
+  .keyrano-coming-soon__tile { padding: 14px 3px; }
+  .keyrano-coming-soon__number { font-size: 29px; }
+  .keyrano-coming-soon__label { font-size: 10px; }
+  .keyrano-coming-soon__release { gap: 10px; padding: 12px; }
+  .keyrano-coming-soon__release time { font-size: 16px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .keyrano-coming-soon__status i { animation: none; }
+}
+@media (forced-colors: active) {
+  .keyrano-coming-soon__headline strong { background: none; color: CanvasText; }
+}

@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Added the optional KeyRaNo Coming-soon page for 24 December 2026, with a
+  live countdown, a manual WordPress switch and authorized shop preview.
+
 - Added a read-only Kinguin Sandbox view under the Staging Admin product
   catalog with category and Germany eligibility filters. The sandbox snapshot
   stays in a separate database and is not published to the shop.

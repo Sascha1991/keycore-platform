@@ -11,6 +11,7 @@ final class Plugin
 
     public static function register(): void
     {
+        Coming_Soon::register();
         $bridge = new Bridge_Client();
         $account = new Account($bridge);
         $publisher = new Publisher($bridge);
