@@ -875,7 +875,8 @@ footer:has(.keyrano-footer-columns) figure img { height: auto; max-width: min(10
 }
 .keyrano-mega-heading h2 { font-size: 23px; font-weight: 730; line-height: 1.24; margin: 0; overflow-wrap: anywhere; }
 .keyrano-mega-group + .keyrano-mega-group { margin-block-start: 14px; }
-.keyrano-mega-group h3 { font-size: 15px; font-weight: 700; margin: 0; }
+.keyrano-mega-group h3 { font-size: 15px; font-weight: 700; margin: 0; min-height: 44px; display: flex; align-items: center; padding-inline: 12px; }
+.keyrano-mega-group h3:has(> a) { padding-inline: 0; }
 .keyrano-mega-menu .keyrano-mega-tiles { display: grid; gap: 6px; grid-template-columns: repeat(auto-fill, minmax(min(100%, 188px), 1fr)); }
 .keyrano-site-header nav .keyrano-mega-menu a {
   box-sizing: border-box;
@@ -915,7 +916,7 @@ footer:has(.keyrano-footer-columns) figure img { height: auto; max-width: min(10
 }
 .keyrano-mega-mark img { height: 36px; object-fit: contain; width: 36px; }
 .keyrano-mega-mark svg { height: 20px; width: 20px; }
-.keyrano-mega-label { color: #5b5567; display: block; font-size: 13px; margin-block-end: 6px; }
+.keyrano-mega-tile > span:last-child { min-width: 0; hyphens: auto; }
 .keyrano-mega-back {
   background: transparent;
   border: 0;
@@ -938,7 +939,6 @@ footer:has(.keyrano-footer-columns) figure img { height: auto; max-width: min(10
   transform: rotate(45deg);
 }
 .keyrano-mega-back:hover { background: #eae2f8; }
-.keyrano-preview-menu-count { color: #565d73; font-size: 13px; font-variant-numeric: tabular-nums; margin-inline-start: auto; }
 @media (max-width: 760px) {
   .keyrano-mega-menu.is-enhanced:has(.keyrano-mega-category),
   .keyrano-mega-menu.is-enhanced .keyrano-mega-category:not([hidden], .keyrano-mega-category--single) { display: block; }

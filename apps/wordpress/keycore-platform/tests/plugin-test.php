@@ -421,7 +421,7 @@ assert_true(str_contains($header_html, 'name="post_type" value="product"'), 'Nat
 assert_true(str_contains($header_html, 'href="/cart/"') && str_contains($header_html, 'href="/myaccount/"'), 'Storefront customer links do not use WooCommerce');
 assert_true(str_contains($header_html, 'href="https://staging.keyrano.de/#keyrano-katalog"'), 'Storefront catalog does not point to the configured front page');
 assert_true(! preg_match('/Kontakt|AGB|Impressum/', $header_html), 'Footer links leaked into the header');
-assert_true(str_contains($header_html, '?keyrano_kinguin_preview=all'), 'Staging preview link is missing');
+assert_true(! str_contains($header_html, 'keyrano_kinguin_preview='), 'Empty preview added a store category');
 $GLOBALS['keyrano_layout_terms'] = [
     (object) ['term_id' => 6, 'name' => 'Spiele', 'slug' => 'games', 'parent' => 0],
     (object) ['term_id' => 7, 'name' => 'Plattformen', 'slug' => 'games-plattformen', 'parent' => 6],
@@ -450,9 +450,42 @@ $GLOBALS['keyrano_preview_fixture'] = [
 ];
 $normal_menu = $header_filter('', $header_block);
 assert_true(str_contains($normal_menu, '?keyrano_kinguin_preview=games-plattformen-pc-steam'), 'Normal product menu does not link directly to the Kinguin platform');
-assert_true(str_contains($normal_menu, 'data-mega-branch="kinguin-category"') && str_contains($normal_menu, 'data-mega-branch="kinguin-platform"'), 'Normal product menu has no Kinguin groups');
+assert_true(! str_contains($normal_menu, 'Kinguin-Vorschau') && ! str_contains($normal_menu, '?keyrano_kinguin_preview=all'), 'The importer is not a customer-facing category');
+assert_true(str_contains($normal_menu, 'data-mega-category="6"') && str_contains($normal_menu, 'data-mega-branch="catalog-games-plattformen"'), 'Preview facets do not extend the native games category');
+assert_true(str_contains($normal_menu, 'data-mega-content="catalog-games-plattformen"') && str_contains($normal_menu, '<span>Steam</span>'), 'Steam is not a concise tile in Platforms');
+$more_facets = [
+    ...$GLOBALS['keyrano_preview_fixture']['facets'],
+    ['slug' => 'games-plattformen-konsolen-switch', 'label' => 'Konsolen / Nintendo Switch', 'group' => 'PLATFORM', 'count' => 11],
+    ['slug' => 'games-plattformen-mobil-android', 'label' => 'Mobil / Android', 'group' => 'PLATFORM', 'count' => 1],
+    ['slug' => 'games-genres-rpg', 'label' => 'Spiele / Genres / Rollenspiele', 'group' => 'CATEGORY', 'count' => 1],
+    ['slug' => 'gutscheinkarten-prepaid-gaming-steam', 'label' => 'Gutscheinkarten / Gaming / Steam', 'group' => 'CATEGORY', 'count' => 13],
+    ['slug' => 'unclassified', 'label' => 'Nicht zugeordnet', 'group' => 'CATEGORY', 'count' => 13],
+];
+$_GET['keyrano_kinguin_preview'] = 'games-plattformen-konsolen-switch';
+$grouped = \KeyRaNo\Storefront\Storefront::header('', $header_block, $more_facets);
+unset($_GET['keyrano_kinguin_preview']);
+assert_true(str_contains($grouped, 'data-mega-initial="true"')
+    && str_contains($grouped, 'games-plattformen-konsolen-switch" aria-current="page"'),
+    'Selected Stage platform and its navigation path were not retained');
+assert_true(strpos($grouped, '<span>Steam</span>') < strpos($grouped, '<span>Nintendo Switch</span>') && str_contains($grouped, '<span>Android</span>'),
+    'PC, console and mobile links did not keep their presentation groups');
+assert_true(str_contains($grouped, 'data-mega-category="catalog-gutscheinkarten-prepaid"')
+    && str_contains($grouped, 'data-mega-branch="catalog-gutscheinkarten-prepaid-gaming"')
+    && ! str_contains($grouped, 'keyrano_kinguin_preview=unclassified'), 'Gift cards or unclassified results were assigned to the wrong catalog group');
+$GLOBALS['keyrano_layout_terms'] = [
+    (object) ['term_id' => 6, 'name' => 'Games', 'slug' => 'games', 'parent' => 0],
+    (object) ['term_id' => 7, 'name' => 'Plattformen', 'slug' => 'games-plattformen', 'parent' => 6],
+    (object) ['term_id' => 8, 'name' => 'PC', 'slug' => 'games-plattformen-pc', 'parent' => 7],
+    (object) ['term_id' => 9, 'name' => 'Steam', 'slug' => 'games-plattformen-pc-steam', 'parent' => 8],
+];
+$overlap = $header_filter('', $header_block);
+unset($GLOBALS['keyrano_layout_terms']);
+assert_true(str_contains($overlap, 'href="/product-category/games-plattformen-pc-steam/"')
+    && ! str_contains($overlap, '?keyrano_kinguin_preview=games-plattformen-pc-steam'),
+    'A staging result must not replace an existing WooCommerce platform archive');
 $GLOBALS['keyrano_test_environment'] = 'production';
 assert_true(! str_contains($header_filter('', $header_block), 'keyrano_kinguin_preview='), 'Staging supplier links leaked into the public menu');
+assert_true(! str_contains(\KeyRaNo\Storefront\Storefront::header('', $header_block, $more_facets), 'keyrano_kinguin_preview='), 'Supplied preview facets were not ignored outside Staging');
 unset($GLOBALS['keyrano_test_environment']);
 $preview_bridge = new \KeyRaNo\Storefront\Bridge_Client();
 $_GET['keyrano_kinguin_preview'] = 'all';

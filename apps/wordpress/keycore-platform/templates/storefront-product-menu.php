@@ -28,9 +28,6 @@ $render_links = static function (array $items) use (&$render_links): void {
                             <?php endif; ?>
                         </span>
                         <span><?php echo esc_html($item['name']); ?></span>
-                        <?php if (isset($item['count'])) : ?>
-                            <span class="keyrano-preview-menu-count"><?php echo (int) $item['count']; ?></span>
-                        <?php endif; ?>
                     </a>
                 </li>
             <?php endforeach; ?>
@@ -40,7 +37,13 @@ $render_links = static function (array $items) use (&$render_links): void {
         if ([] === $item['children']) { continue; }
         ?>
         <div class="keyrano-mega-group">
-            <h3><a href="<?php echo esc_url($item['url']); ?>"<?php echo $item['current'] ? ' aria-current="page"' : ''; ?>><?php echo esc_html($item['name']); ?></a></h3>
+            <h3>
+                <?php if ('' !== $item['url']) : ?>
+                    <a href="<?php echo esc_url($item['url']); ?>"<?php echo $item['current'] ? ' aria-current="page"' : ''; ?>><?php echo esc_html($item['name']); ?></a>
+                <?php else : ?>
+                    <?php echo esc_html($item['name']); ?>
+                <?php endif; ?>
+            </h3>
             <?php $render_links($item['children']); ?>
         </div>
     <?php endforeach;
@@ -54,10 +57,12 @@ $render_links = static function (array $items) use (&$render_links): void {
     </summary>
     <div class="keyrano-mega-menu" data-mega-level="root">
         <ul class="keyrano-mega-roots" aria-label="<?php esc_attr_e('Hauptkategorien', 'keycore-platform'); ?>">
-            <li><a href="<?php echo esc_url($catalog_url); ?>"><?php esc_html_e('Alle Produkte', 'keycore-platform'); ?></a></li>
+            <?php if ([] === $menu_categories) : ?>
+                <li><a href="<?php echo esc_url($catalog_url); ?>"><?php esc_html_e('Alle Produkte', 'keycore-platform'); ?></a></li>
+            <?php endif; ?>
             <?php foreach ($menu_categories as $category) : ?>
                 <li>
-                    <a href="<?php echo esc_url($category['url']); ?>" data-mega-root="<?php echo esc_attr($category['id']); ?>"<?php echo [] === $category['children'] ? ' data-mega-leaf' : ''; ?><?php echo $category['current'] ? ' aria-current="page"' : ''; ?>>
+                    <a href="<?php echo esc_url($category['url'] ?: '#keyrano-menu-category-' . $category['id']); ?>" data-mega-root="<?php echo esc_attr($category['id']); ?>"<?php echo [] === $category['children'] ? ' data-mega-leaf' : ''; ?><?php echo $category['current'] ? ' aria-current="page"' : ''; ?>>
                         <?php echo esc_html($category['name']); ?>
                         <?php if ([] !== $category['children']) : ?><span class="keyrano-mega-arrow" aria-hidden="true"></span><?php endif; ?>
                     </a>
@@ -74,27 +79,28 @@ $render_links = static function (array $items) use (&$render_links): void {
                 }
             }
             ?>
-            <section class="keyrano-mega-category<?php echo [] === $category['children'] ? ' keyrano-mega-category--single' : ''; ?>" data-mega-category="<?php echo esc_attr($category['id']); ?>" data-mega-initial="<?php echo $category['id'] === $selected_id ? 'true' : 'false'; ?>">
+            <section class="keyrano-mega-category<?php echo [] === $category['children'] ? ' keyrano-mega-category--single' : ''; ?>" id="keyrano-menu-category-<?php echo esc_attr($category['id']); ?>" data-mega-category="<?php echo esc_attr($category['id']); ?>" data-mega-initial="<?php echo $category['id'] === $selected_id ? 'true' : 'false'; ?>">
                 <?php if ([] !== $category['children']) : ?>
                     <div class="keyrano-mega-sections">
                         <button class="keyrano-mega-back" type="button" data-mega-back="root"><span aria-hidden="true"></span><?php esc_html_e('Zurück zu Produkten', 'keycore-platform'); ?></button>
                         <ul aria-label="<?php echo esc_attr($category['name']); ?>">
                             <?php foreach ($branches as $branch) : ?>
-                                <li><a href="<?php echo esc_url($branch['url']); ?>" data-mega-branch="<?php echo esc_attr($branch['id']); ?>"<?php echo $branch['current'] ? ' aria-current="page"' : ''; ?>>
+                                <li><a href="<?php echo esc_url($branch['url'] ?: '#keyrano-menu-branch-' . $branch['id']); ?>" data-mega-branch="<?php echo esc_attr($branch['id']); ?>"<?php echo $branch['current'] ? ' aria-current="page"' : ''; ?>>
                                     <?php echo esc_html($branch['name']); ?><span class="keyrano-mega-arrow" aria-hidden="true"></span>
                                 </a></li>
                             <?php endforeach; ?>
-                            <li><a class="keyrano-mega-category-all" href="<?php echo esc_url($category['url']); ?>"><?php echo esc_html(sprintf(__('Alle: %s', 'keycore-platform'), $category['name'])); ?></a></li>
+                            <?php if ('' !== $category['url']) : ?>
+                                <li><a class="keyrano-mega-category-all" href="<?php echo esc_url($category['url']); ?>"><?php esc_html_e('Gesamte Kategorie', 'keycore-platform'); ?></a></li>
+                            <?php endif; ?>
                         </ul>
                     </div>
                 <?php endif; ?>
                 <?php foreach ($branches as $branch) : ?>
-                    <div class="keyrano-mega-content" data-mega-content="<?php echo esc_attr($branch['id']); ?>" data-mega-initial="<?php echo $branch['id'] === $selected_branch ? 'true' : 'false'; ?>">
+                    <div class="keyrano-mega-content" id="keyrano-menu-branch-<?php echo esc_attr($branch['id']); ?>" data-mega-content="<?php echo esc_attr($branch['id']); ?>" data-mega-initial="<?php echo $branch['id'] === $selected_branch ? 'true' : 'false'; ?>">
                         <button class="keyrano-mega-back" type="button" data-mega-back="sections"><span aria-hidden="true"></span><?php echo esc_html($category['name']); ?></button>
-                        <?php if (! empty($category['preview'])) : ?><span class="keyrano-mega-label"><?php esc_html_e('Staging · Nicht kaufbar', 'keycore-platform'); ?></span><?php endif; ?>
                         <div class="keyrano-mega-heading">
                             <h2><?php echo esc_html($branch['name']); ?></h2>
-                            <?php if (empty($category['preview']) || [] === $category['children']) : ?>
+                            <?php if ('' !== $branch['url']) : ?>
                                 <a class="keyrano-mega-all" href="<?php echo esc_url($branch['url']); ?>"><?php esc_html_e('Alle anzeigen', 'keycore-platform'); ?></a>
                             <?php endif; ?>
                         </div>
