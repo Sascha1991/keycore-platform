@@ -118,7 +118,8 @@ describe("staging storefront browser adapter", () => {
                   cover: null,
                   thumbnail: null,
                   gallery: [],
-                  description: "Synthetic description",
+                  description: "Synthetische Beschreibung",
+                  translated: true,
                   developers: [],
                   publishers: [],
                   languages: [],
@@ -157,7 +158,7 @@ describe("staging storefront browser adapter", () => {
     );
     expect(json(detail.body)).toMatchObject({
       status: "OK",
-      media: { description: "Synthetic description" },
+      media: { description: "Synthetische Beschreibung", translated: true },
     });
     expect(
       await runtime.bridge.handle(

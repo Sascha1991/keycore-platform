@@ -84,6 +84,9 @@ $fallback = plugins_url('assets/keyrano-logo.png', KEYRANO_PLUGIN_FILE);
         <?php endif; ?>
     </main>
     <?php echo do_blocks('<!-- wp:template-part {"slug":"footer","tagName":"footer"} /-->'); ?>
+    <?php if (true === ($detail['translated'] ?? false)) : ?>
+        <p class="keyrano-preview__translation-credit"><?php esc_html_e('Übersetzungen mit DeepL', 'keycore-platform'); ?></p>
+    <?php endif; ?>
 </div>
 <?php wp_footer(); ?>
 </body>

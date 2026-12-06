@@ -13,6 +13,8 @@
 - Linked Kinguin categories and platforms directly from the Staging Products
   menu and added non-purchasable product details with supplier images,
   descriptions and available product facts.
+- Added quota-aware German translation for Staging Kinguin descriptions and
+  language labels, and improved narrow-screen alignment of product facts.
 
 - Added a sandbox-only Kinguin ESA v2 catalog importer for a dedicated local
   PostgreSQL database. The import records mapped category slugs, text-key stock

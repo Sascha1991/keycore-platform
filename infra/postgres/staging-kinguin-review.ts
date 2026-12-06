@@ -103,12 +103,18 @@ export class PostgresStagingKinguinReview implements KinguinReviewPort {
       [row.id],
     );
     if (rows.length !== 1) return null;
+    const { german, ...media } = parseKinguinSandboxMedia(rows[0]?.media);
     return {
       product,
       facets: preview.facets.filter((facet) =>
         product.tags.includes(facet.slug),
       ),
-      media: parseKinguinSandboxMedia(rows[0]?.media),
+      media: {
+        ...media,
+        description: german?.description ?? "",
+        languages: german?.languages ?? [],
+        translated: Boolean(german?.description || german?.languages.length),
+      },
     };
   }
 

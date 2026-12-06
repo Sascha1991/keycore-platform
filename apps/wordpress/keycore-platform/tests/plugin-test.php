@@ -404,10 +404,13 @@ $GLOBALS['keyrano_detail_fixture'] = [
     'product' => $GLOBALS['keyrano_preview_fixture']['products'][0],
     'facets' => [$GLOBALS['keyrano_preview_fixture']['facets'][0]],
     'media' => [
-        'description' => '<p>Provider &amp; catalog.</p><script>unexpected-code</script><p>Second paragraph.</p>',
+        'description' => "Anbieter & Katalog.\n\nZweiter Absatz. <script>Testausgabe</script>",
+        'translated' => true,
         'cover' => 'https://unrelated.example/cover.png',
         'gallery' => ['https://cdns.kinguin.net/products/screenshot.png', 'https://cdns.kinguin.net/products/unsafe.svg'],
         'developers' => ['Sample Studio'],
+        'publishers' => ['Sample Publisher'],
+        'languages' => ['Englisch'],
         'releaseDate' => '2025-11-24',
     ],
 ];
@@ -420,9 +423,13 @@ $filter = 'games';
 ob_start();
 require __DIR__ . '/../templates/kinguin-preview.php';
 $detail_html = (string) ob_get_clean();
-assert_true(str_contains($detail_html, 'Provider &amp; catalog.') && str_contains($detail_html, 'Second paragraph.') && str_contains($detail_html, 'Sample Studio'), 'Product description or facts missing');
+assert_true(str_contains($detail_html, 'Anbieter &amp; Katalog.') && str_contains($detail_html, 'Zweiter Absatz.') && str_contains($detail_html, 'Sample Studio'), 'German product description or facts missing');
+assert_true(str_contains($detail_html, '<dt>Herausgeber</dt>') && str_contains($detail_html, '<time datetime="2025-11-24">24.11.2025</time>'), 'German labels or release date markup missing');
+assert_true(1 === substr_count($detail_html, 'Übersetzungen mit DeepL') && strpos($detail_html, 'Übersetzungen mit DeepL') > strpos($detail_html, '</main>'), 'Translation credit appeared next to the product text or was missing from the footer');
 assert_true(str_contains($detail_html, 'src="https://cdns.kinguin.net/products/screenshot.png"') && str_contains($detail_html, 'keyrano_kinguin_preview=games'), 'Product screenshot or category back link missing');
-assert_true(! preg_match('/unexpected-code|unsafe\.svg|unrelated\.example|add-to-cart/', $detail_html), 'Detail rendered unsafe content or a purchase control');
+assert_true(! preg_match('/<script>|unsafe\.svg|unrelated\.example|add-to-cart/', $detail_html), 'Detail rendered unsafe content or a purchase control');
+$detail_payload['media']['translated'] = false;
+assert_true('' === \KeyRaNo\Storefront\Kinguin_Preview::detail($detail_payload, $id)['description'], 'Detail renders original-language descriptions before localization');
 unset($detail, $filter);
 $GLOBALS['keyrano_test_environment'] = 'production';
 $_GET['keyrano_kinguin_preview'] = 'all';

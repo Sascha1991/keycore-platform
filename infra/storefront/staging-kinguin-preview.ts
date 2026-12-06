@@ -30,7 +30,9 @@ export interface StagingKinguinPreview {
 export interface StagingKinguinPreviewDetail {
   readonly product: PreviewProduct;
   readonly facets: readonly PreviewFacet[];
-  readonly media: KinguinSandboxMedia;
+  readonly media: Omit<KinguinSandboxMedia, "german"> & {
+    readonly translated: boolean;
+  };
 }
 
 export interface StagingKinguinPreviewReader {
