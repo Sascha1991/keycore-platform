@@ -68,12 +68,13 @@ function is_product(): bool { return $GLOBALS['keyrano_layout_product'] ?? false
 function is_wc_endpoint_url(): bool { return $GLOBALS['keyrano_layout_endpoint'] ?? false; }
 function is_front_page(): bool { return $GLOBALS['keyrano_layout_shop'] ?? false; }
 function is_paged(): bool { return false; }
-function is_tax(string $taxonomy, int $id): bool { return false; }
+function is_tax(string $taxonomy, int $id): bool { return $id === ($GLOBALS['keyrano_layout_active_term'] ?? 0); }
 function get_terms(array $args): array {
-    assert_true($args['hide_empty'] && 'product_cat' === $args['taxonomy'], 'Navigation lists empty or unrelated terms');
-    return [(object) ['term_id' => 6, 'name' => 'Spiele']];
+    assert_true($args['hide_empty'] && $args['hierarchical'] && 'product_cat' === $args['taxonomy'], 'Navigation does not use a visible product category tree');
+    return $GLOBALS['keyrano_layout_terms'] ?? [(object) ['term_id' => 6, 'name' => 'Spiele', 'slug' => 'games']];
 }
-function get_term_link(object $term): string { return '/product-category/games/'; }
+function get_term_link(object $term): string { return '/product-category/' . $term->slug . '/'; }
+function get_term_meta(int $term, string $key, bool $single): int { return 0; }
 function term_exists(string $slug, string $taxonomy): array { return ['term_id' => '6']; }
 function get_search_query(bool $escaped = true): string { return $GLOBALS['keyrano_layout_query']; }
 function single_term_title(string $prefix, bool $display): string { return $GLOBALS['keyrano_layout_term']; }
@@ -415,12 +416,25 @@ assert_true('Editor' === $header_filter('Editor', $header_block), 'Storefront re
 unset($GLOBALS['keyrano_layout_admin']);
 $header_html = $header_filter('Kontakt AGB Impressum', $header_block);
 assert_true(str_contains($header_html, 'keyrano-logo.png'), 'Storefront fallback logo is missing');
-assert_true(str_contains($header_html, 'keyrano-product-menu') && substr_count($header_html, '/product-category/games/') === 2, 'Storefront product menu and bar do not use catalog category links');
+assert_true(str_contains($header_html, 'keyrano-product-menu') && str_contains($header_html, 'href="/product-category/games/" data-mega-root="6"'), 'Storefront product menu does not use catalog category links');
 assert_true(str_contains($header_html, 'name="post_type" value="product"'), 'Native product search is missing from the header');
 assert_true(str_contains($header_html, 'href="/cart/"') && str_contains($header_html, 'href="/myaccount/"'), 'Storefront customer links do not use WooCommerce');
 assert_true(str_contains($header_html, 'href="https://staging.keyrano.de/#keyrano-katalog"'), 'Storefront catalog does not point to the configured front page');
 assert_true(! preg_match('/Kontakt|AGB|Impressum/', $header_html), 'Footer links leaked into the header');
 assert_true(str_contains($header_html, '?keyrano_kinguin_preview=all'), 'Staging preview link is missing');
+$GLOBALS['keyrano_layout_terms'] = [
+    (object) ['term_id' => 6, 'name' => 'Spiele', 'slug' => 'games', 'parent' => 0],
+    (object) ['term_id' => 7, 'name' => 'Plattformen', 'slug' => 'games-plattformen', 'parent' => 6],
+    (object) ['term_id' => 8, 'name' => 'PC', 'slug' => 'games-plattformen-pc', 'parent' => 7],
+    (object) ['term_id' => 9, 'name' => 'Steam', 'slug' => 'games-plattformen-pc-steam', 'parent' => 8],
+];
+$GLOBALS['keyrano_layout_active_term'] = 9;
+$nested_menu = $header_filter('', $header_block);
+assert_true(str_contains($nested_menu, 'data-mega-category="6" data-mega-initial="true"')
+    && str_contains($nested_menu, 'data-mega-content="7" data-mega-initial="true"'), 'Active taxonomy ancestors did not select the correct menu panels');
+assert_true(str_contains($nested_menu, 'class="keyrano-mega-tile" href="/product-category/games-plattformen-pc-steam/" aria-current="page"'),
+    'Nested platform is not an accessible link to its WooCommerce archive');
+unset($GLOBALS['keyrano_layout_terms'], $GLOBALS['keyrano_layout_active_term']);
 $GLOBALS['keyrano_preview_fixture'] = [
     'status' => 'OK',
     'products' => [
@@ -436,7 +450,10 @@ $GLOBALS['keyrano_preview_fixture'] = [
 ];
 $normal_menu = $header_filter('', $header_block);
 assert_true(str_contains($normal_menu, '?keyrano_kinguin_preview=games-plattformen-pc-steam'), 'Normal product menu does not link directly to the Kinguin platform');
-assert_true(str_contains($normal_menu, 'Kategorien · Kinguin') && str_contains($normal_menu, 'Plattformen · Kinguin'), 'Normal product menu has no Kinguin groups');
+assert_true(str_contains($normal_menu, 'data-mega-branch="kinguin-category"') && str_contains($normal_menu, 'data-mega-branch="kinguin-platform"'), 'Normal product menu has no Kinguin groups');
+$GLOBALS['keyrano_test_environment'] = 'production';
+assert_true(! str_contains($header_filter('', $header_block), 'keyrano_kinguin_preview='), 'Staging supplier links leaked into the public menu');
+unset($GLOBALS['keyrano_test_environment']);
 $preview_bridge = new \KeyRaNo\Storefront\Bridge_Client();
 $_GET['keyrano_kinguin_preview'] = 'all';
 assert_true(\KeyRaNo\Storefront\Kinguin_Preview::requested(), 'Staging preview request is not recognized');

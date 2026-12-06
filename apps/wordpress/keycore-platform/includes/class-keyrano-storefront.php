@@ -65,30 +65,8 @@ final class Storefront
             </div>
             <div class="keyrano-shop-bar">
                 <nav class="keyrano-shop-nav" aria-label="<?php esc_attr_e('Shop-Navigation', 'keycore-platform'); ?>">
-                    <details class="keyrano-product-menu">
-                        <summary>
-                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
-                            <?php esc_html_e('Produkte', 'keycore-platform'); ?>
-                            <svg class="keyrano-menu-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
-                        </summary>
-                        <ul>
-                            <li><a href="<?php echo esc_url($shop_url . '#keyrano-katalog'); ?>"><?php esc_html_e('Alle Produkte', 'keycore-platform'); ?></a></li>
-                            <?php foreach ($categories as $category) : ?>
-                                <li><a href="<?php echo esc_url($category['url']); ?>"><?php echo esc_html($category['name']); ?></a></li>
-                            <?php endforeach; ?>
-                            <?php if ($sandbox) : ?>
-                                <li><a href="<?php echo esc_url(Kinguin_Preview::url()); ?>"><?php esc_html_e('Alle Kinguin-Produkte · Staging', 'keycore-platform'); ?></a></li>
-                                <?php foreach (Kinguin_Preview::groups() as $group => $label) : ?>
-                                    <?php $entries = array_filter($preview_facets, static fn (array $facet): bool => $facet['group'] === $group); ?>
-                                    <?php if ([] === $entries) { continue; } ?>
-                                    <li class="keyrano-preview-menu-group"><?php echo esc_html($label . ' · Kinguin'); ?></li>
-                                    <?php foreach ($entries as $facet) : ?>
-                                        <li><a href="<?php echo esc_url(Kinguin_Preview::url($facet['slug'])); ?>"><?php echo esc_html($facet['label']); ?><span class="keyrano-preview-menu-count"><?php echo (int) $facet['count']; ?></span></a></li>
-                                    <?php endforeach; ?>
-                                <?php endforeach; ?>
-                            <?php endif; ?>
-                        </ul>
-                    </details>
+                    <?php $menu_categories = $sandbox ? [...$categories, self::preview_category($preview_facets)] : $categories; ?>
+                    <?php require KEYRANO_PLUGIN_DIR . '/templates/storefront-product-menu.php'; ?>
                     <div class="keyrano-category-links">
                         <a href="<?php echo esc_url($catalog_url); ?>"><?php esc_html_e('Alle Produkte', 'keycore-platform'); ?></a>
                         <?php foreach (array_slice($categories, 0, 5) as $category) : ?>
@@ -201,20 +179,86 @@ final class Storefront
         $terms = get_terms([
             'taxonomy' => 'product_cat',
             'hide_empty' => true,
-            'parent' => 0,
+            'hierarchical' => true,
             'exclude' => (int) get_option('default_product_cat'),
         ]);
         if (is_wp_error($terms)) {
             return [];
         }
-        $categories = [];
+        $nav_order = array_flip([
+            'games', 'gutscheinkarten-prepaid', 'software', 'abonnements',
+            'games-plattformen', 'games-plattformen-pc', 'games-plattformen-konsolen', 'games-plattformen-mobil',
+            'games-plattformen-pc-steam', 'games-plattformen-pc-epic-games',
+        ]);
+        usort($terms, static fn (object $left, object $right): int =>
+            ($nav_order[$left->slug] ?? PHP_INT_MAX) <=> ($nav_order[$right->slug] ?? PHP_INT_MAX)
+        );
+        $by_parent = [];
         foreach ($terms as $term) {
-            $url = get_term_link($term);
-            if (is_string($url)) {
-                $categories[] = ['url' => $url, 'name' => $term->name, 'current' => is_tax('product_cat', $term->term_id)];
+            $by_parent[(int) ($term->parent ?? 0)][] = $term;
+        }
+        $build = static function (int $parent) use (&$build, $by_parent): array {
+            $items = [];
+            foreach ($by_parent[$parent] ?? [] as $term) {
+                $url = get_term_link($term);
+                if (! is_string($url)) {
+                    continue;
+                }
+                $id = (int) $term->term_id;
+                $nested = $build($id);
+                $current = is_tax('product_cat', $id);
+                $items[] = [
+                    'id' => (string) $id,
+                    'term_id' => $id,
+                    'url' => $url,
+                    'name' => $term->name,
+                    'current' => $current,
+                    'active' => $current || in_array(true, array_column($nested, 'active'), true),
+                    'children' => $nested,
+                ];
+            }
+            return $items;
+        };
+        return $build(0);
+    }
+
+    private static function preview_category(array $facets): array
+    {
+        $sections = [];
+        $all_url = Kinguin_Preview::url();
+        foreach (Kinguin_Preview::groups() as $group => $label) {
+            $entries = [];
+            foreach ($facets as $facet) {
+                if ($facet['group'] === $group) {
+                    $entries[] = [
+                        'url' => Kinguin_Preview::url($facet['slug']),
+                        'name' => $facet['label'],
+                        'count' => (int) $facet['count'],
+                        'current' => false,
+                        'children' => [],
+                    ];
+                }
+            }
+            if ([] !== $entries) {
+                $sections[] = [
+                    'id' => 'kinguin-' . strtolower($group),
+                    'url' => $all_url,
+                    'name' => $label,
+                    'current' => false,
+                    'active' => false,
+                    'children' => $entries,
+                ];
             }
         }
-        return $categories;
+        return [
+            'id' => 'kinguin-preview',
+            'url' => $all_url,
+            'name' => __('Kinguin-Vorschau', 'keycore-platform'),
+            'current' => false,
+            'active' => false,
+            'children' => $sections,
+            'preview' => true,
+        ];
     }
 
     private static function shop_url(): string
