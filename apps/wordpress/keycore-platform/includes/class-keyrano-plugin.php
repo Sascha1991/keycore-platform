@@ -79,6 +79,16 @@ final class Plugin
             is_file($menu_path) ? (string) filemtime($menu_path) : KEYCORE_PLATFORM_VERSION,
             true
         );
+        if (Kinguin_Preview::requested()) {
+            $preview_path = KEYRANO_PLUGIN_DIR . '/assets/keyrano-preview-images.js';
+            wp_enqueue_script(
+                'keyrano-preview-images',
+                plugins_url('assets/keyrano-preview-images.js', KEYRANO_PLUGIN_FILE),
+                [],
+                is_file($preview_path) ? (string) filemtime($preview_path) : KEYCORE_PLATFORM_VERSION,
+                true
+            );
+        }
     }
 
     public static function style_version(): string

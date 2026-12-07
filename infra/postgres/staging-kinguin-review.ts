@@ -15,6 +15,7 @@ import {
   projectStagingKinguinPreview,
   type StagingKinguinPreview,
   type StagingKinguinPreviewDetail,
+  type StagingKinguinPreviewListing,
 } from "../storefront/staging-kinguin-preview.js";
 import type { Queryable } from "./client.js";
 
@@ -58,12 +59,7 @@ export class PostgresStagingKinguinReview implements KinguinReviewPort {
     );
   }
 
-  public async storefrontThumbnails(): Promise<
-    | (StagingKinguinPreview & {
-        readonly thumbnails: Readonly<Record<string, string>>;
-      })
-    | null
-  > {
+  public async storefrontThumbnails(): Promise<StagingKinguinPreviewListing | null> {
     const snapshot = await this.germanySnapshot();
     const preview = projectStagingKinguinPreview(snapshot);
     if (!preview) return null;
@@ -78,12 +74,21 @@ export class PostgresStagingKinguinReview implements KinguinReviewPort {
       [snapshot.items.map((row) => row.id)],
     );
     const thumbnails: Record<string, string> = {};
+    const imageAlternatives: Record<string, readonly string[]> = {};
     for (const row of rows) {
       const media = parseKinguinSandboxMedia(row.media);
-      const image = media.thumbnail ?? media.cover ?? media.gallery[0];
-      if (image) thumbnails[kinguinPreviewId(row.id)] = image;
+      const [image, ...alternatives] = [
+        ...new Set(
+          [media.cover, media.thumbnail, media.gallery[0]].filter(
+            (source): source is string => typeof source === "string",
+          ),
+        ),
+      ];
+      const id = kinguinPreviewId(row.id);
+      if (image) thumbnails[id] = image;
+      if (alternatives.length) imageAlternatives[id] = alternatives;
     }
-    return { ...preview, thumbnails };
+    return { ...preview, thumbnails, imageAlternatives };
   }
 
   public async storefrontProduct(

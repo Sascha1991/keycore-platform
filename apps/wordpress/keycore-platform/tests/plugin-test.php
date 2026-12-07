@@ -447,6 +447,9 @@ $GLOBALS['keyrano_preview_fixture'] = [
         ['slug' => 'software', 'label' => 'Software', 'group' => 'CATEGORY', 'count' => 1],
     ],
     'thumbnails' => ['0123456789abcdef01234567' => 'https://cdns.kinguin.net/products/screenshot.png'],
+    'imageAlternatives' => [
+        '0123456789abcdef01234567' => ['https://unrelated.example/unsafe.png', 'https://cdns.kinguin.net/products/thumb.png'],
+    ],
 ];
 $normal_menu = $header_filter('', $header_block);
 assert_true(str_contains($normal_menu, '?keyrano_kinguin_preview=games-plattformen-pc-steam'), 'Normal product menu does not link directly to the Kinguin platform');
@@ -494,11 +497,18 @@ $preview_payload = $preview_bridge->kinguin_sandbox_preview();
 unset($_GET['keyrano_kinguin_preview']);
 $view = \KeyRaNo\Storefront\Kinguin_Preview::view($preview_payload, 'games-plattformen-pc-steam');
 assert_true(200 === $view['status'] && 2 === $view['total'] && 1 === count($view['products']), 'Preview platform filter did not scope the results');
+assert_true([
+    'https://cdns.kinguin.net/products/screenshot.png',
+    'https://cdns.kinguin.net/products/thumb.png',
+] === $view['products'][0]['images'], 'List image alternatives were not restricted to the approved CDN');
 ob_start();
 require __DIR__ . '/../templates/kinguin-preview.php';
 $preview_html = (string) ob_get_clean();
 assert_true(substr_count($preview_html, 'keyrano_kinguin_preview=games-plattformen-pc-steam') === 3, 'Platform is missing from Products menu, preview filters or product link');
 assert_true(str_contains($preview_html, 'keyrano_kinguin_product=0123456789abcdef01234567') && str_contains($preview_html, 'src="https://cdns.kinguin.net/products/screenshot.png"'), 'Product is not clickable with the supplier image');
+assert_true(str_contains($preview_html, 'data-keyrano-image-fallback=') && str_contains($preview_html, 'thumb.png') && ! str_contains($preview_html, 'unrelated.example'), 'Fallback metadata is missing or unsafe');
+$list_view = \KeyRaNo\Storefront\Kinguin_Preview::view($preview_payload, 'all');
+assert_true([] === $list_view['products'][1]['images'], 'A product without images did not retain the honest empty state');
 assert_true(str_contains($preview_html, 'Nicht kaufbar') && str_contains($preview_html, 'EU-/Global-Titelhinweis'), 'Preview does not distinguish an unverified, non-purchasable entry');
 assert_true(str_contains($preview_html, '&lt;script&gt;') && ! str_contains($preview_html, '<script>') && ! str_contains($preview_html, 'Synthetic verified software'), 'Preview rendered unescaped or out-of-filter data');
 assert_true(! str_contains($preview_html, 'add-to-cart'), 'Preview contains a purchase control');
@@ -511,6 +521,7 @@ $GLOBALS['keyrano_detail_fixture'] = [
         'description' => "Anbieter & Katalog.\n\nZweiter Absatz. <script>Testausgabe</script>",
         'translated' => true,
         'cover' => 'https://unrelated.example/cover.png',
+        'thumbnail' => 'https://cdns.kinguin.net/products/thumb.png',
         'gallery' => ['https://cdns.kinguin.net/products/screenshot.png', 'https://cdns.kinguin.net/products/unsafe.svg'],
         'developers' => ['Sample Studio'],
         'publishers' => ['Sample Publisher'],
@@ -521,6 +532,10 @@ $GLOBALS['keyrano_detail_fixture'] = [
 $id = '0123456789abcdef01234567';
 $detail_payload = $preview_bridge->kinguin_sandbox_preview($id);
 $detail = \KeyRaNo\Storefront\Kinguin_Preview::detail($detail_payload, $id);
+assert_true([
+    'https://cdns.kinguin.net/products/thumb.png',
+    'https://cdns.kinguin.net/products/screenshot.png',
+] === $detail['images'], 'Detail did not try its approved alternate image');
 assert_true(null === \KeyRaNo\Storefront\Kinguin_Preview::detail($detail_payload, '0123456789abcdef00000000'), 'Detail for the wrong product was accepted');
 $view = null;
 $filter = 'games';
@@ -531,6 +546,7 @@ assert_true(str_contains($detail_html, 'Anbieter &amp; Katalog.') && str_contain
 assert_true(str_contains($detail_html, '<dt>Herausgeber</dt>') && str_contains($detail_html, '<time datetime="2025-11-24">24.11.2025</time>'), 'German labels or release date markup missing');
 assert_true(1 === substr_count($detail_html, 'Übersetzungen mit DeepL') && strpos($detail_html, 'Übersetzungen mit DeepL') > strpos($detail_html, '</main>'), 'Translation credit appeared next to the product text or was missing from the footer');
 assert_true(str_contains($detail_html, 'src="https://cdns.kinguin.net/products/screenshot.png"') && str_contains($detail_html, 'keyrano_kinguin_preview=games'), 'Product screenshot or category back link missing');
+assert_true(str_contains($detail_html, 'data-keyrano-gallery-image') && str_contains($detail_html, 'src="https://cdns.kinguin.net/products/thumb.png"'), 'Detail cover or gallery is missing failure handling');
 assert_true(! preg_match('/<script>|unsafe\.svg|unrelated\.example|add-to-cart/', $detail_html), 'Detail rendered unsafe content or a purchase control');
 $detail_payload['media']['translated'] = false;
 assert_true('' === \KeyRaNo\Storefront\Kinguin_Preview::detail($detail_payload, $id)['description'], 'Detail renders original-language descriptions before localization');

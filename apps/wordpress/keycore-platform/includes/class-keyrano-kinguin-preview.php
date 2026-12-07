@@ -81,12 +81,15 @@ final class Kinguin_Preview
 
         $products = [];
         $thumbnails = is_array($payload['thumbnails'] ?? null) ? $payload['thumbnails'] : [];
+        $alternatives = is_array($payload['imageAlternatives'] ?? null) ? $payload['imageAlternatives'] : [];
         foreach ($payload['products'] as $entry) {
             if (! self::valid_product($entry)) {
                 return null;
             }
             if ('all' === $filter || in_array($filter, $entry['tags'], true)) {
-                $entry['thumbnail'] = self::image_url($thumbnails[$entry['previewId']] ?? null);
+                $id = $entry['previewId'];
+                $additional = is_array($alternatives[$id] ?? null) ? array_slice($alternatives[$id], 0, 2) : [];
+                $entry['images'] = self::product_images([$thumbnails[$id] ?? null, ...$additional]);
                 $products[] = $entry;
             }
         }
@@ -124,7 +127,7 @@ final class Kinguin_Preview
         return [
             'product' => $payload['product'],
             'facets' => $facets,
-            'image' => self::image_url($media['cover'] ?? null) ?? ($gallery[0] ?? self::image_url($media['thumbnail'] ?? null)),
+            'images' => self::product_images([$media['cover'] ?? null, $media['thumbnail'] ?? null, $gallery[0] ?? null]),
             'gallery' => $gallery,
             'description' => $description,
             'translated' => $translated,
@@ -188,6 +191,11 @@ final class Kinguin_Preview
             && ! isset($parts['port']) && ! isset($parts['user']) && ! isset($parts['pass'])
             && ! isset($parts['fragment']) && ! isset($parts['query'])
             ? $value : null;
+    }
+
+    private static function product_images(array $candidates): array
+    {
+        return array_values(array_unique(array_filter(array_map([self::class, 'image_url'], $candidates))));
     }
 
     private static function label_list(mixed $value): string

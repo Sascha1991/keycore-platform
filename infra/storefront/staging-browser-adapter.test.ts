@@ -101,12 +101,24 @@ describe("staging storefront browser adapter", () => {
         },
       ],
     };
+    const listing = {
+      ...fixtures,
+      thumbnails: {
+        "1234567890abcdef00000000":
+          "https://cdns.kinguin.net/fixture/cover.jpg",
+      },
+      imageAlternatives: {
+        "1234567890abcdef00000000": [
+          "https://cdns.kinguin.net/fixture/thumb.jpg",
+        ],
+      },
+    };
     const runtime = await harness(undefined, {
       kinguinPreview: {
         storefrontPreview: async () => fixtures,
         storefrontThumbnails: async () => {
           reads++;
-          return { ...fixtures, thumbnails: {} };
+          return listing;
         },
         storefrontProduct: async (id) => {
           const product = fixtures.products.find((row) => row.previewId === id);
@@ -146,8 +158,7 @@ describe("staging storefront browser adapter", () => {
     expect(response.headers["Cache-Control"]).toContain("no-store");
     expect(json(response.body)).toEqual({
       status: "OK",
-      ...fixtures,
-      thumbnails: {},
+      ...listing,
     });
     const menu = await runtime.bridge.handle(
       signed({ method: "GET", path: path + "/menu" }),

@@ -13,18 +13,15 @@ $back = is_string($filter ?? null) ? $filter : 'all';
 <h1><?php echo esc_html($product['title']); ?></h1>
 <div class="keyrano-preview__detail">
     <section aria-label="<?php esc_attr_e('Produktbilder', 'keycore-platform'); ?>">
-        <div class="keyrano-preview__cover<?php echo null === $detail['image'] ? ' is-fallback' : ''; ?>">
-            <img src="<?php echo esc_url($detail['image'] ?? $fallback); ?>" width="800" height="450" alt="<?php echo esc_attr(null !== $detail['image'] ? $product['title'] : ''); ?>" decoding="async" referrerpolicy="no-referrer">
-            <?php if (null === $detail['image']) : ?>
-                <small><?php esc_html_e('Kein Produktbild verfügbar', 'keycore-platform'); ?></small>
-            <?php endif; ?>
+        <div class="keyrano-preview__cover<?php echo [] === $detail['images'] ? ' is-fallback' : ''; ?>">
+            <?php $render_artwork($detail['images'], 800, 450, $product['title']); ?>
         </div>
         <?php if ([] !== $detail['gallery']) : ?>
             <ul class="keyrano-preview__gallery">
                 <?php foreach ($detail['gallery'] as $index => $image) : ?>
                     <?php $label = sprintf(__('Screenshot %d öffnen', 'keycore-platform'), $index + 1); ?>
                     <li><a href="<?php echo esc_url($image); ?>" target="_blank" rel="noopener noreferrer" aria-label="<?php echo esc_attr($label); ?>">
-                        <img src="<?php echo esc_url($image); ?>" width="144" height="81" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer">
+                        <img src="<?php echo esc_url($image); ?>" width="144" height="81" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer" data-keyrano-gallery-image>
                     </a></li>
                 <?php endforeach; ?>
             </ul>

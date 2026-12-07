@@ -8,6 +8,15 @@ $facets = $view['facets'] ?? [];
 $detail = $detail ?? null;
 $not_found = $not_found ?? false;
 $fallback = plugins_url('assets/keyrano-logo.png', KEYRANO_PLUGIN_FILE);
+$render_artwork = static function (array $images, int $width, int $height, string $alt = '', bool $lazy = false) use ($fallback): void {
+    $has_image = [] !== $images;
+    ?>
+    <img src="<?php echo esc_url($images[0] ?? $fallback); ?>" width="<?php echo $width; ?>" height="<?php echo $height; ?>"
+        alt="<?php echo esc_attr($has_image ? $alt : ''); ?>"<?php echo $lazy ? ' loading="lazy"' : ''; ?> decoding="async" referrerpolicy="no-referrer"
+        <?php if ($has_image) : ?>data-keyrano-image-fallback="<?php echo esc_url($fallback); ?>" data-keyrano-image-alternatives="<?php echo esc_attr((string) json_encode(array_slice($images, 1))); ?>"<?php endif; ?>>
+    <small<?php echo $has_image ? ' hidden' : ''; ?>><?php esc_html_e('Produktbild derzeit nicht verfügbar', 'keycore-platform'); ?></small>
+    <?php
+};
 ?>
 <!doctype html>
 <html <?php language_attributes(); ?>>
@@ -64,11 +73,8 @@ $fallback = plugins_url('assets/keyrano-logo.png', KEYRANO_PLUGIN_FILE);
                                 <?php $verified = 'VERIFIED' === $product['verification']; ?>
                                 <li>
                                     <a class="keyrano-preview__product-link" href="<?php echo esc_url(Kinguin_Preview::url($view['filter'], $product['previewId'])); ?>">
-                                        <span class="keyrano-preview__product-image<?php echo null === $product['thumbnail'] ? ' is-fallback' : ''; ?>">
-                                            <img src="<?php echo esc_url($product['thumbnail'] ?? $fallback); ?>" width="320" height="180" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer">
-                                            <?php if (null === $product['thumbnail']) : ?>
-                                                <small><?php esc_html_e('Kein Produktbild verfügbar', 'keycore-platform'); ?></small>
-                                            <?php endif; ?>
+                                        <span class="keyrano-preview__product-image<?php echo [] === $product['images'] ? ' is-fallback' : ''; ?>">
+                                            <?php $render_artwork($product['images'], 320, 180, lazy: true); ?>
                                         </span>
                                         <strong><?php echo esc_html($product['title']); ?></strong>
                                     </a>
