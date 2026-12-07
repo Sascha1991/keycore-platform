@@ -86,17 +86,27 @@ final class Product_Menu
         return self::arrange($categories, array_flip(array_keys(self::LABELS)));
     }
 
+    public static function facet_title(array $facet): string
+    {
+        $slug = $facet['slug'];
+        if (isset(self::LABELS[$slug])) {
+            return __(self::LABELS[$slug], 'keycore-platform');
+        }
+        $parts = explode(' / ', $facet['label']);
+        $name = trim(end($parts));
+        return '' !== $name ? $name : __('Produkte', 'keycore-platform');
+    }
+
     private static function add_facet(array &$items, array $path, array $facet, bool $current): void
     {
         $slug = array_shift($path);
         $index = array_search($slug, array_column($items, 'slug'), true);
         if (false === $index) {
-            $segments = explode(' / ', $facet['label']);
             $index = count($items);
             $items[] = [
                 'id' => 'catalog-' . $slug,
                 'slug' => $slug,
-                'name' => self::LABELS[$slug] ?? end($segments),
+                'name' => self::LABELS[$slug] ?? self::facet_title($facet),
                 'url' => '',
                 'current' => false,
                 'active' => false,

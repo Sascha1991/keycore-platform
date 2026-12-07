@@ -964,6 +964,7 @@ footer:has(.keyrano-footer-columns) figure img { height: auto; max-width: min(10
 .keyrano-preview h1 { font-size: 32px; margin: 6px 0 20px; overflow-wrap: anywhere; }
 .keyrano-preview h2 { font-size: 18px; margin: 0 0 12px; }
 .keyrano-preview__flag { color: #74420b; font-size: 14px; font-weight: 700; margin: 0; }
+.keyrano-preview__count { color: #565d73; font-size: 14px; margin: 0 0 12px; }
 .keyrano-preview__layout { display: grid; gap: 24px; grid-template-columns: minmax(200px, 260px) minmax(0, 1fr); }
 .keyrano-preview__layout nav { border-inline-end: 1px solid #dce1ea; padding-inline-end: 14px; }
 .keyrano-preview__layout nav h2 { font-size: 15px; margin: 16px 0 4px; }

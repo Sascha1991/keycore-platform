@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Show customer-facing category and platform names on Staging catalog
+  results, with the read-only preview notice kept separate from the heading.
+
 - Handle unavailable Kinguin Sandbox artwork on Staging: try the same
   product's alternate images, label missing artwork and hide broken gallery
   entries without enabling sales.

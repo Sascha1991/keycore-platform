@@ -17,3 +17,8 @@ always keeps its link. A preview-only platform can link directly to its
 filtered, non-purchasable results. Empty and unclassified preview facets
 are not given invented menu categories. Neither the Coming-soon switch
 nor checkout or publication policies are changed.
+
+The results page and browser title use the same short category or platform
+name as the menu, for example **Steam** or **Nintendo Switch**. The unfiltered
+page is **Alle Produkte**. A separate Staging notice indicates that the
+preview cannot be purchased; the supplier is not used as the page title.

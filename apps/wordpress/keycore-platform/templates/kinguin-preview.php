@@ -7,6 +7,7 @@ defined('ABSPATH') || exit;
 $facets = $view['facets'] ?? [];
 $detail = $detail ?? null;
 $not_found = $not_found ?? false;
+$heading = Kinguin_Preview::page_heading($view, $detail, $not_found);
 $fallback = plugins_url('assets/keyrano-logo.png', KEYRANO_PLUGIN_FILE);
 $render_artwork = static function (array $images, int $width, int $height, string $alt = '', bool $lazy = false) use ($fallback): void {
     $has_image = [] !== $images;
@@ -23,6 +24,7 @@ $render_artwork = static function (array $images, int $width, int $height, strin
 <head>
     <meta charset="<?php bloginfo('charset'); ?>">
     <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title><?php echo esc_html($heading . ' | KeyRaNo'); ?></title>
     <?php wp_head(); ?>
 </head>
 <body <?php body_class('keyrano-preview-page'); ?>>
@@ -34,17 +36,17 @@ $render_artwork = static function (array $images, int $width, int $height, strin
         <?php if (null !== $detail) : ?>
             <?php require __DIR__ . '/kinguin-preview-product.php'; ?>
         <?php elseif (null === $view || $not_found) : ?>
-            <h1><?php esc_html_e('Kinguin Sandbox', 'keycore-platform'); ?></h1>
+            <h1><?php echo esc_html($heading); ?></h1>
             <p><?php echo esc_html($not_found
-                ? __('Dieser Sandbox-Eintrag ist nicht verfügbar.', 'keycore-platform')
-                : __('Der Sandbox-Katalog ist derzeit nicht verfügbar.', 'keycore-platform')); ?></p>
-            <p><a href="<?php echo esc_url(Kinguin_Preview::url()); ?>"><?php esc_html_e('Zur Vorschau', 'keycore-platform'); ?></a></p>
+                ? __('Diese Auswahl konnte nicht gefunden werden.', 'keycore-platform')
+                : __('Die Produkte können gerade nicht geladen werden.', 'keycore-platform')); ?></p>
+            <p><a href="<?php echo esc_url(Kinguin_Preview::url()); ?>"><?php esc_html_e('Alle Produkte ansehen', 'keycore-platform'); ?></a></p>
         <?php else : ?>
-            <h1><?php esc_html_e('Kinguin Sandbox', 'keycore-platform'); ?></h1>
+            <h1 id="keyrano-preview-heading"><?php echo esc_html($heading); ?></h1>
             <div class="keyrano-preview__layout">
-                <nav aria-label="<?php esc_attr_e('Kinguin-Vorschau filtern', 'keycore-platform'); ?>">
+                <nav aria-label="<?php esc_attr_e('Produkte filtern', 'keycore-platform'); ?>">
                     <a href="<?php echo esc_url(Kinguin_Preview::url()); ?>"<?php echo 'all' === $view['filter'] ? ' aria-current="page"' : ''; ?>>
-                        <?php esc_html_e('Alle Deutschland-Treffer', 'keycore-platform'); ?>
+                        <?php esc_html_e('Alle Produkte', 'keycore-platform'); ?>
                         <span><?php echo (int) $view['total']; ?></span>
                     </a>
                     <?php foreach (Kinguin_Preview::groups() as $group => $label) : ?>
@@ -63,8 +65,9 @@ $render_artwork = static function (array $images, int $width, int $height, strin
                         </ul>
                     <?php endforeach; ?>
                 </nav>
-                <section aria-labelledby="keyrano-preview-results">
-                    <h2 id="keyrano-preview-results"><?php echo esc_html($facets[$view['filter']]['label'] ?? __('Deutschland-Treffer', 'keycore-platform')); ?> <span>(<?php echo count($view['products']); ?>)</span></h2>
+                <section aria-labelledby="keyrano-preview-heading">
+                    <?php $count = count($view['products']); ?>
+                    <p class="keyrano-preview__count"><?php echo esc_html(sprintf(_n('%d Produkt', '%d Produkte', $count, 'keycore-platform'), $count)); ?></p>
                     <?php if ([] === $view['products']) : ?>
                         <p><?php esc_html_e('Keine Treffer für diese Auswahl.', 'keycore-platform'); ?></p>
                     <?php else : ?>

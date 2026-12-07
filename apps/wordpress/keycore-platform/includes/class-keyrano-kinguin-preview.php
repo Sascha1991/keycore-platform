@@ -60,12 +60,25 @@ final class Kinguin_Preview
         header('X-Robots-Tag: noindex, nofollow, noarchive');
 
         if ('HEAD' !== ($_SERVER['REQUEST_METHOD'] ?? 'GET')) {
-            add_filter('pre_get_document_title', static fn (): string =>
-                esc_html(($detail['product']['title'] ?? 'Kinguin Sandbox') . ' | KeyRaNo')
-            );
+            remove_action('wp_head', '_wp_render_title_tag', 1);
             require dirname(__DIR__) . '/templates/kinguin-preview.php';
         }
         exit;
+    }
+
+    public static function page_heading(?array $view, ?array $detail, bool $not_found): string
+    {
+        if ($not_found) {
+            return __('Auswahl nicht verfügbar', 'keycore-platform');
+        }
+        if (null !== $detail) {
+            return $detail['product']['title'];
+        }
+        if ('all' === ($view['filter'] ?? null)) {
+            return __('Alle Produkte', 'keycore-platform');
+        }
+        $facet = $view['facets'][$view['filter'] ?? ''] ?? null;
+        return null === $facet ? __('Produkte', 'keycore-platform') : Product_Menu::facet_title($facet);
     }
 
     public static function view(?array $payload, string $filter): ?array
