@@ -41,6 +41,7 @@ function nocache_headers(): void { $GLOBALS['keyrano_nocache'] = true; }
 function get_transient(string $name): false { return false; }
 function set_transient(string $name, string $value, int $ttl): bool { return true; }
 function __(string $value, string $domain): string { return $value; }
+function _n(string $single, string $plural, int $count, string $domain): string { return 1 === $count ? $single : $plural; }
 function plugins_url(string $path, string $file): string { return '/plugins/keycore-platform/' . $path; }
 function wp_enqueue_style(string $handle, string $src, array $deps, string $version): void {}
 function home_url(string $path = ''): string { return 'https://staging.keyrano.de' . $path; }
@@ -504,6 +505,11 @@ assert_true([
 ob_start();
 require __DIR__ . '/../templates/kinguin-preview.php';
 $preview_html = (string) ob_get_clean();
+assert_true(str_contains($preview_html, '<h1 id="keyrano-preview-heading">Steam</h1>')
+    && str_contains($preview_html, '<title>Steam | KeyRaNo</title>')
+    && str_contains($preview_html, '<p class="keyrano-preview__count">1 Produkt</p>')
+    && str_contains($preview_html, 'aria-label="Produkte filtern"'), 'Filtered results do not use the shop title and result count');
+assert_true(! preg_match('/Kinguin Sandbox|Kinguin-Vorschau|Deutschland-Treffer/', $preview_html), 'Internal preview names leaked into the shop presentation');
 assert_true(substr_count($preview_html, 'keyrano_kinguin_preview=games-plattformen-pc-steam') === 3, 'Platform is missing from Products menu, preview filters or product link');
 assert_true(str_contains($preview_html, 'keyrano_kinguin_product=0123456789abcdef01234567') && str_contains($preview_html, 'src="https://cdns.kinguin.net/products/screenshot.png"'), 'Product is not clickable with the supplier image');
 assert_true(str_contains($preview_html, 'data-keyrano-image-fallback=') && str_contains($preview_html, 'thumb.png') && ! str_contains($preview_html, 'unrelated.example'), 'Fallback metadata is missing or unsafe');
@@ -512,7 +518,22 @@ assert_true([] === $list_view['products'][1]['images'], 'A product without image
 assert_true(str_contains($preview_html, 'Nicht kaufbar') && str_contains($preview_html, 'EU-/Global-Titelhinweis'), 'Preview does not distinguish an unverified, non-purchasable entry');
 assert_true(str_contains($preview_html, '&lt;script&gt;') && ! str_contains($preview_html, '<script>') && ! str_contains($preview_html, 'Synthetic verified software'), 'Preview rendered unescaped or out-of-filter data');
 assert_true(! str_contains($preview_html, 'add-to-cart'), 'Preview contains a purchase control');
-assert_true(404 === \KeyRaNo\Storefront\Kinguin_Preview::view($preview_payload, 'missing')['status'], 'Invalid preview facet was not rejected');
+$view = $list_view;
+ob_start();
+require __DIR__ . '/../templates/kinguin-preview.php';
+$all_products_html = (string) ob_get_clean();
+assert_true(str_contains($all_products_html, '<h1 id="keyrano-preview-heading">Alle Produkte</h1>')
+    && str_contains($all_products_html, '<p class="keyrano-preview__count">2 Produkte</p>'), 'Unfiltered results do not use the shop title and plural count');
+$view = \KeyRaNo\Storefront\Kinguin_Preview::view($preview_payload, 'missing');
+assert_true(404 === $view['status'], 'Invalid preview facet was not rejected');
+$not_found = true;
+ob_start();
+require __DIR__ . '/../templates/kinguin-preview.php';
+$missing_preview_html = (string) ob_get_clean();
+unset($not_found);
+assert_true(str_contains($missing_preview_html, '<h1>Auswahl nicht verfügbar</h1>')
+    && str_contains($missing_preview_html, 'Alle Produkte ansehen')
+    && ! str_contains($missing_preview_html, 'Sandbox'), 'Missing results exposed an internal preview label or lost the catalog link');
 $GLOBALS['keyrano_detail_fixture'] = [
     'status' => 'OK',
     'product' => $GLOBALS['keyrano_preview_fixture']['products'][0],
