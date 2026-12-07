@@ -322,6 +322,8 @@ describe.skipIf(!databaseUrl)(
             slug: "games-plattformen-pc-steam",
           }),
         );
+        const cover = "https://cdns.kinguin.net/testing/cover.webp";
+        const thumbnail = "https://cdns.kinguin.net/testing/thumb.webp";
         const screenshot = "https://cdns.kinguin.net/testing/fixture.webp";
         await db.query(
           `UPDATE supplier_products SET raw_metadata = raw_metadata || $1::jsonb
@@ -329,6 +331,8 @@ describe.skipIf(!databaseUrl)(
           [
             JSON.stringify({
               sandboxDisplay: {
+                cover,
+                thumbnail,
                 description: "Synthetic description",
                 german: {
                   sourceHash: "0".repeat(64),
@@ -342,12 +346,18 @@ describe.skipIf(!databaseUrl)(
         );
         const thumbnails = await review.storefrontThumbnails();
         const mediaId = Object.entries(thumbnails?.thumbnails ?? {}).find(
-          ([, image]) => image === screenshot,
+          ([, image]) => image === cover,
         )?.[0];
         expect(mediaId).toBeDefined();
+        expect(thumbnails?.imageAlternatives[mediaId ?? ""]).toEqual([
+          thumbnail,
+          screenshot,
+        ]);
         expect(await review.storefrontProduct(mediaId ?? "")).toMatchObject({
           product: { verification: "TITLE_HINT" },
           media: {
+            cover,
+            thumbnail,
             description: "Synthetische Beschreibung",
             languages: ["Englisch"],
             translated: true,

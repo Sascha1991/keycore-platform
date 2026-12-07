@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Handle unavailable Kinguin Sandbox artwork on Staging: try the same
+  product's alternate images, label missing artwork and hide broken gallery
+  entries without enabling sales.
+
 - Organize the KeyRaNo Products menu into categories, subcategories and
   platform links, with step-by-step navigation on mobile. Read-only Staging
   preview filters appear in the matching catalog categories.

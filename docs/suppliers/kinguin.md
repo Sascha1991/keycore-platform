@@ -165,6 +165,11 @@ products in one transaction. It does not reimport the catalog, change
 eligibility, create WooCommerce products or contact the live supplier API.
 Images are limited to Kinguin's HTTPS image hosts. The operator must verify
 they are actually accessible; a returned URL does not guarantee image access.
+The staging preview tries the cover, thumbnail and first screenshot returned
+for the same product. If none loads, the shop labels the existing KeyRaNo
+placeholder as unavailable artwork and removes broken screenshot links.
+Images are requested directly by the browser without credentials. A forbidden
+CDN response does not trigger a proxy request or a production API lookup.
 
 The enrichment automatically translates visible descriptions and supported
 language labels to German without a fixed source language. Official product,

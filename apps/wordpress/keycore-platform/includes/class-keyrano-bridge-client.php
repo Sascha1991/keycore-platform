@@ -29,7 +29,12 @@ final class Bridge_Client implements Bridge
         if ('staging' !== wp_get_environment_type() || (null !== $product && 1 !== preg_match('/^[a-f0-9]{24}$/D', $product))) {
             return null;
         }
-        return $this->request('GET', '/v1/kinguin-sandbox-preview' . (null === $product ? '' : '/' . $product), timeout: 8);
+        return $this->request(
+            'GET',
+            '/v1/kinguin-sandbox-preview' . (null === $product ? '' : '/' . $product),
+            timeout: 8,
+            max_response_bytes: null === $product ? 1_500_000 : 700_000
+        );
     }
 
     public function kinguin_sandbox_menu(): ?array
@@ -175,7 +180,8 @@ final class Bridge_Client implements Bridge
         ?string $customer_id = null,
         bool $csrf_verified = false,
         array $payload = [],
-        int $timeout = 5
+        int $timeout = 5,
+        int $max_response_bytes = 700_000
     ): ?array {
         if (
             '' === $this->base_url ||
@@ -222,13 +228,14 @@ final class Bridge_Client implements Bridge
             'method' => $method,
             'redirection' => 0,
             'timeout' => $timeout,
+            'limit_response_size' => $max_response_bytes + 1,
         ]);
         if (is_wp_error($response)) {
             return null;
         }
         $status = (int) wp_remote_retrieve_response_code($response);
         $response_body = (string) wp_remote_retrieve_body($response);
-        if (strlen($response_body) > 700000) {
+        if (strlen($response_body) > $max_response_bytes) {
             return null;
         }
         $response_timestamp = (string) wp_remote_retrieve_header($response, 'x-keyrano-response-timestamp');

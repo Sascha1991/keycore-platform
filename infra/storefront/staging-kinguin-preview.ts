@@ -35,14 +35,14 @@ export interface StagingKinguinPreviewDetail {
   };
 }
 
+export interface StagingKinguinPreviewListing extends StagingKinguinPreview {
+  readonly thumbnails: Readonly<Record<string, string>>;
+  readonly imageAlternatives: Readonly<Record<string, readonly string[]>>;
+}
+
 export interface StagingKinguinPreviewReader {
   storefrontPreview(): Promise<StagingKinguinPreview | null>;
-  storefrontThumbnails(): Promise<
-    | (StagingKinguinPreview & {
-        readonly thumbnails: Readonly<Record<string, string>>;
-      })
-    | null
-  >;
+  storefrontThumbnails(): Promise<StagingKinguinPreviewListing | null>;
   storefrontProduct(id: string): Promise<StagingKinguinPreviewDetail | null>;
 }
 
